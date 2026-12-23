@@ -118,8 +118,8 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 // Scale: you are a mouse in a burrow. Everything is sized around a mouse whose eyes are at EYE (your view
 // is calibrated to that height in VR). Tunnels: 2.8 grid with thick 0.6 earth walls = 2.2 clear, walls well
 // above eye level (WALL_H) with a rounded dirt ceiling arching high overhead (H), so there's headroom.
-const MOUSE_SCALE = 1; // mice are built at their in-game size // mice are drawn at this fraction of their modelled size
-const S = 2.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 1.51; // walk / run per second
+const MOUSE_SCALE = 1; // mice are built at their in-game size
+const S = 2.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 0.75; // walk / run per second
 // Tunnels have an oval cross-section: half-width TA, half-height TB, centred TYC above the floor, so the walls
 // curve up into the ceiling (top at H) and down into a narrow strip of flat floor.
 const TA = 1.15, TB = 1.75, TYC = 1.35, H = TYC + TB, WALL_H = H;
@@ -405,122 +405,65 @@ function clean(s) {
     champ: Number.isInteger(s.champ) ? s.champ : 0,
   };
 }
-// Fur texture shared by every mouse: soft vertical hair strokes on white (tinted by each material)
-let furTex = null;
-function makeFurTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
-  g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2600; i++) {
-    const x = Math.random() * 256, y = Math.random() * 256, l = 6 + Math.random() * 16, v = Math.random();
-    g.strokeStyle = v < .55 ? `rgba(40,30,25,${.25 + Math.random() * .35})` : `rgba(255,255,255,${.3 + Math.random() * .4})`;
-    g.lineWidth = .6 + Math.random() * 1.2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - .5) * 4, y + l); g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
-}
+// Toon shading steps shared by every mouse
+let toonRamp = null;
 function makeAvatar(hue) {
-  // A scruffy cartoon mouse standing upright (after the watercolour reference): chubby dark body with a
-  // cream belly, huge orange-lined ears, big googly eyes, pink nose, buck teeth, paws clasped at the chest,
-  // orange clawed feet and a thin curling tail. Built in metres at its in-game size. Faces -z.
-  // Collar = player colour.
-  if (!furTex) furTex = makeFurTex();
+  // A simple cartoon mouse on all fours: smooth grey body with a pale belly, round pink-lined ears, black dot
+  // eyes, pink nose, feet and a long pink tail curling up behind, with dark cartoon outlines. Built in metres at
+  // its in-game size, with its eyes at EYE — the same height as your view. Faces -z. Collar = player colour.
+  if (!toonRamp) { toonRamp = new THREE.DataTexture(new Uint8Array([120, 120, 120, 255, 200, 200, 200, 255, 255, 255, 255, 255]), 3, 1); toonRamp.minFilter = toonRamp.magFilter = THREE.NearestFilter; toonRamp.needsUpdate = true; }
   const g = new THREE.Group();
-  const M = (o) => new THREE.MeshStandardMaterial(Object.assign({ roughness: .9 }, o));
-  const fur = M({ color: 0x6a6058, map: furTex }), furDark = M({ color: 0x4a423d, map: furTex });
-  const cream = M({ color: 0xf0dcb4, map: furTex }), muzzleM = M({ color: 0xb8aa9c, map: furTex });
-  const earIn = M({ color: 0xe0883a, roughness: .7, side: THREE.DoubleSide }), earOut = M({ color: 0x5a514b, map: furTex, side: THREE.DoubleSide });
-  const pink = M({ color: 0xec8f84, roughness: .5 }), nostril = M({ color: 0x8a2e2a, roughness: .6 });
-  const orange = M({ color: 0xe8944a, roughness: .7 }), claw = M({ color: 0x2a2420, roughness: .4 });
-  const white = M({ color: 0xfbfbf6, roughness: .35 }), iris = M({ color: 0x5f7a86, roughness: .3 });
-  const black = M({ color: 0x050506, roughness: .1 }), shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const tooth = M({ color: 0xfffdf2, roughness: .3 }), collarM = M({ color: new THREE.Color().setHSL(hue, .75, .55), roughness: .5 });
-  const hairM = new THREE.MeshBasicMaterial({ color: 0x2a221e });
-  const ball = (r, seg = 24) => new THREE.SphereGeometry(r, seg, Math.round(seg * .75));
-  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1, parent = g) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); parent.add(o); return o; };
-  // chubby pear-shaped body
-  const prof = [[0, .1], [.12, .105], [.175, .14], [.2, .2], [.198, .27], [.18, .34], [.15, .4], [.1, .44], [0, .46]].map(([r, y]) => new THREE.Vector2(r, y));
-  add(new THREE.LatheGeometry(prof, 36), fur, 0, 0, 0, 1, 1, .9);
-  add(ball(1), cream, 0, .23, -.1, .16, .13, .1);                         // pale belly
-  // short legs and big orange feet with toes and claws
+  const TM = (color, o = {}) => new THREE.MeshToonMaterial(Object.assign({ color, gradientMap: toonRamp }, o));
+  const grey = TM(0x8a94a8, { emissive: 0x262a33 }), pale = TM(0xc6ccd8, { emissive: 0x30343c }), // cool greys: still grey in the warm burrow light
+    pink = TM(0xf2a0aa), earPink = TM(0xf4a6b0, { side: THREE.DoubleSide });
+  const black = new THREE.MeshBasicMaterial({ color: 0x15161a }), shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const collarM = TM(new THREE.Color().setHSL(hue, .8, .55));
+  const line = new THREE.MeshBasicMaterial({ color: 0x1c1d22, side: THREE.BackSide });
+  const ball = (r, seg = 28) => new THREE.SphereGeometry(r, seg, Math.round(seg * .75));
+  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1, outline = 0, parent = g) => {
+    const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); parent.add(o);
+    if (outline) { const l = new THREE.Mesh(geo, line); l.scale.setScalar(1 + outline); o.add(l); } // cartoon outline
+    return o;
+  };
+  const E = EYE; // eye height; the whole mouse is laid out around it
+  // body: a plump egg behind the head, a pale belly underneath
+  add(ball(1, 36), grey, 0, E - .3, .32, .3, .29, .5, .03);
+  add(ball(1), pale, 0, E - .4, .28, .23, .2, .4);
+  // head with a tapering snout
+  add(ball(1, 32), grey, 0, E - .05, -.12, .22, .2, .24, .035);
+  add(ball(1, 24), grey, 0, E - .11, -.32, .12, .1, .17, .05);
+  add(ball(1, 16), pale, 0, E - .15, -.3, .1, .06, .14);                       // pale chin
+  add(ball(.04, 16), pink, 0, E - .1, -.49, 1, .9, .9, .15);                   // nose
   for (const sx of [-1, 1]) {
-    add(new THREE.CylinderGeometry(.045, .035, .12, 10), furDark, sx * .09, .07, -.01);
-    const foot = new THREE.Group(); foot.position.set(sx * .1, .012, -.05); foot.rotation.y = -sx * .45; g.add(foot);
-    add(ball(1, 14), orange, 0, 0, 0, .045, .016, .06, foot);
-    for (const a of [-.4, 0, .4]) {
-      const toe = add(ball(1, 10), orange, Math.sin(a) * .045, .006, -Math.cos(a) * .045 - .03, .012, .011, .034, foot);
-      toe.rotation.y = -a;
-      const cl = add(new THREE.ConeGeometry(.006, .02, 5), claw, Math.sin(a) * .082, .006, -Math.cos(a) * .082 - .03, 1, 1, 1, foot);
-      cl.rotation.order = 'YXZ'; cl.rotation.set(-Math.PI / 2, -a, 0);
+    add(ball(1, 16), black, sx * .1, E, -.31, .04, .05, .03);                // eyes
+    add(ball(.013, 8), shine, sx * .108, E + .018, -.335);                    // highlight
+    // round ears, pink inside
+    const ear = new THREE.Group(); ear.position.set(sx * .15, E + .12, -.04); ear.rotation.set(-.15, sx * .35, -sx * .3); g.add(ear);
+    add(new THREE.CylinderGeometry(.13, .13, .025, 30), grey, 0, 0, 0, 1, 1, 1, .06, ear).rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(.095, .095, .012, 30), earPink, 0, 0, -.015, 1, 1, 1, 0, ear).rotation.x = Math.PI / 2;
+    // whiskers
+    for (const k of [-1, 0, 1]) {
+      const w = add(new THREE.CylinderGeometry(.003, .003, .2, 4), black, sx * .16, E - .12 + k * .018, -.4);
+      w.rotation.set(0, sx * -.4, sx * (Math.PI / 2 + k * .18));
     }
+    // legs and pink feet: front pair under the chest, back pair under big haunches
+    add(new THREE.CylinderGeometry(.05, .04, .24, 10), grey, sx * .13, .12, -.06, 1, 1, 1, .08);
+    add(ball(1, 14), pink, sx * .13, .02, -.11, .055, .025, .08, .1);
+    add(ball(1, 24), grey, sx * .17, E - .48, .55, .13, .18, .2, .05);       // haunch
+    add(ball(1, 14), pink, sx * .17, .02, .48, .055, .025, .12, .1);
   }
-  // arms bent in, paws clasped at the chest
-  for (const sx of [-1, 1]) {
-    const arm = add(new THREE.CapsuleGeometry(.035, .08, 4, 10), fur, sx * .1, .32, -.11);
-    arm.rotation.set(-.9, 0, sx * 1.0);
-    add(ball(1, 14), pink, sx * .028, .315, -.175, .035, .032, .03);
-    for (const k of [-1, 0, 1]) add(ball(.009, 8), pink, sx * .012, .315 + k * .016, -.2);   // knuckles
-  }
-  add(new THREE.TorusGeometry(.165, .02, 8, 30), collarM, 0, .375, 0, 1, 1, .9).rotation.x = Math.PI / 2; // collar
-  // head
-  const HY = .53;
-  add(ball(1, 32), fur, 0, HY, -.01, .165, .15, .15);
-  add(ball(1), muzzleM, 0, HY - .07, -.11, .1, .06, .065);             // pale muzzle
-  // smile: a thin dark arc
-  const smile = add(new THREE.TorusGeometry(.05, .004, 6, 20, Math.PI * .8), hairM, 0, HY - .045, -.162);
-  smile.rotation.set(-.2, 0, Math.PI * 1.1);
-  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(.022, .032, .01), tooth, sx * .012, HY - .105, -.168); // buck teeth
-  add(ball(.034, 20), pink, 0, HY - .04, -.175, 1.15, .95, .9);           // big pink nose
-  for (const sx of [-1, 1]) add(ball(.009, 8), nostril, sx * .013, HY - .052, -.203);
-  // big googly eyes, touching, with blue-grey irises and dark lids
-  for (const sx of [-1, 1]) {
-    add(ball(1, 24), white, sx * .058, HY + .045, -.11, .068, .09, .055);
-    add(ball(1, 16), iris, sx * .042, HY + .03, -.16, .026, .03, .012);
-    add(ball(1, 12), black, sx * .042, HY + .03, -.168, .015, .018, .008);
-    add(ball(.006, 6), shine, sx * .036, HY + .042, -.172);
-    const lid = add(new THREE.TorusGeometry(.07, .006, 6, 20, Math.PI * .9), hairM, sx * .058, HY + .06, -.125, .95, 1.2, 1);
-    lid.rotation.set(-.25, 0, Math.PI * .05);
-  }
-  // huge round ears: dark furry back, orange inside, angled out and forward
-  for (const sx of [-1, 1]) {
-    const ear = new THREE.Group(); ear.position.set(sx * .2, HY + .12, .01); ear.rotation.set(-.1, sx * .45, -sx * .35); g.add(ear);
-    add(new THREE.CylinderGeometry(.13, .13, .02, 30), earOut, 0, 0, 0, 1, 1, 1, ear).rotation.x = Math.PI / 2;
-    add(new THREE.CylinderGeometry(.11, .11, .01, 30), earIn, 0, 0, -.011, 1, 1, 1, ear).rotation.x = Math.PI / 2;
-  }
-  // long whiskers and a few wild hairs on top of the head
-  const strand = (pts, r) => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, r, 4, false), hairM, 0, 0, 0);
-  for (const sx of [-1, 1]) for (const k of [0, 1, 2, 3]) {
-    const y0 = HY - .06 - k * .012, dy = (k - 1.2) * .06;
-    strand([new THREE.Vector3(sx * .07, y0, -.16), new THREE.Vector3(sx * .2, y0 + dy * .5 + .01, -.14), new THREE.Vector3(sx * .34, y0 + dy, -.1)], .0018);
-  }
-  for (const [x, lean] of [[-.03, -1], [-.01, -.4], [.02, .5], [.035, 1]])
-    strand([new THREE.Vector3(x, HY + .13, -.04), new THREE.Vector3(x + lean * .02, HY + .21, -.06), new THREE.Vector3(x + lean * .06, HY + .25, -.03)], .0022);
-  // scruffy fur: little dark tufts sticking out all over the body and head
-  const tuftGeo = new THREE.ConeGeometry(.009, .034, 4); tuftGeo.translate(0, .016, 0);
-  const tufts = new THREE.InstancedMesh(tuftGeo, fur, 170), up = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
-  for (let i = 0; i < 170; i++) {
-    let p, nrm;
-    if (i < 110) { // body: around the pear
-      const a = Math.random() * Math.PI * 2, y = .14 + Math.random() * .28, r = THREE.MathUtils.lerp(.19, .14, Math.max(0, (y - .26) / .16));
-      if (Math.sin(a) < -.6 && y < .34) { i--; continue; } // keep the belly smooth
-      p = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r * .9); nrm = new THREE.Vector3(Math.cos(a), .2, Math.sin(a)).normalize();
-    } else {         // head: back and sides, not the face
-      const a = Math.random() * Math.PI * 2, e = (Math.random() - .3) * 1.2;
-      nrm = new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
-      if (nrm.z < -.2) { i--; continue; }
-      p = new THREE.Vector3(nrm.x * .16, HY + nrm.y * .145, -.01 + nrm.z * .145);
-    }
-    qq.setFromUnitVectors(up, nrm.add(new THREE.Vector3(0, -.15, 0)).normalize());
-    m4.compose(p, qq, new THREE.Vector3(1, .6 + Math.random() * .8, 1)); tufts.setMatrixAt(i, m4);
-  }
-  g.add(tufts);
-  // thin orange tail along the floor, curling up at the tip
+  add(new THREE.TorusGeometry(.17, .022, 8, 30), collarM, 0, E - .12, .06, 1, 1, .95).rotation.x = Math.PI / 2 - .5; // collar
+  // long pink tail: out from the rump, down to the floor, then curling up
   const tailCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, .14, .16), new THREE.Vector3(.05, .03, .26), new THREE.Vector3(.2, .015, .34),
-    new THREE.Vector3(.36, .02, .34), new THREE.Vector3(.42, .08, .3), new THREE.Vector3(.38, .14, .25), new THREE.Vector3(.33, .12, .23)]);
-  add(new THREE.TubeGeometry(tailCurve, 48, .009, 6, false), orange, 0, 0, 0);
-  // Shrink the mouse to MOUSE_SCALE and centre its body on the player's position
+    new THREE.Vector3(0, E - .35, .8), new THREE.Vector3(0, .12, 1.0), new THREE.Vector3(.06, .05, 1.18),
+    new THREE.Vector3(.12, .2, 1.3), new THREE.Vector3(.1, .5, 1.32), new THREE.Vector3(0, .68, 1.22)]);
+  const tail = add(new THREE.TubeGeometry(tailCurve, 50, .018, 8, false), pink, 0, 0, 0);
+  tail.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 50, .026, 8, false), line));
+  const eyeZ = -.31;
+  // Scale the mouse (MOUSE_SCALE) and put its eyes over the player's position
   const body = new THREE.Group(); body.add(...g.children.slice());
   const bb0 = new THREE.Box3().setFromObject(body);
-  body.scale.setScalar(MOUSE_SCALE); body.position.z = -((bb0.min.z + bb0.max.z) / 2) * MOUSE_SCALE;
+  body.scale.setScalar(MOUSE_SCALE); body.position.z = -eyeZ * MOUSE_SCALE; // eyes over the player's position
   g.add(body);
   body.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(body), top = bb.max.y;
@@ -550,7 +493,7 @@ function makeAvatar(hue) {
   const btx = new THREE.CanvasTexture(bc2); btx.colorSpace = THREE.SRGBColorSpace;
   const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: btx, depthTest: false })); bubble.renderOrder = 9;
   bubble.scale.set(1.4, .26, 1); bubble.position.y = top + .6; bubble.visible = false;
-  const carriedKey = makeCheese(0.55); carriedKey.position.set(0, 0.36, -0.2); carriedKey.rotation.set(1.2, 0, 0.3); carriedKey.visible = false; // cheese they carry, held in their clasped paws
+  const carriedKey = makeCheese(0.6); carriedKey.position.set(0, EYE - 0.17, -0.55); carriedKey.rotation.set(0.2, 0.4, 0); carriedKey.visible = false; // cheese they carry, held in the mouth
   body.add(carriedKey);
   g.add(tag, carried, bubble);
   g.userData = { c, tex, name: null, carried, carriedKey, bubble, bc2, btx, bubbleUntil: 0, fit, tx: 0, tz: 0, tyaw: 0 };
@@ -729,8 +672,9 @@ function showMyFigure(dt) {
   if (!myFigure) {
     const av = makeAvatar(myHue); scene.remove(av);
     myFigure = new THREE.Group(); myFigure.add(av);
-    myFigure.scale.setScalar(0.45);
-    myFigure.position.set(0.48, -0.42, -1.45);
+    av.position.z = -0.3;                     // turn about the middle of the body
+    myFigure.scale.setScalar(0.32);
+    myFigure.position.set(0.48, -0.36, -1.45);
     camera.add(myFigure);
     myFigure.userData.av = av;
   }
@@ -1114,7 +1058,7 @@ function fitMouse(pts, x, z, yaw) {
   };
   let best = tryYaw(yaw);
   if (best[0] > 0) { // still poking out: turn toward the tunnel's direction a little at a time
-    for (const dy of [0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3, Math.PI / 2, -Math.PI / 2]) {
+    for (const dy of [0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3, Math.PI / 2, -Math.PI / 2, 2, -2, 2.6, -2.6, Math.PI]) {
       const t = tryYaw(yaw + dy); if (t[0] < best[0]) best = t; if (best[0] <= 0) break;
     }
   }
