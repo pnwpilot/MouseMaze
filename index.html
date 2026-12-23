@@ -1221,14 +1221,14 @@ function build() {
     };
     doorInfo = { cx, cz, clear, toLocal };
     const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = rot; mazeGroup.add(g);
-    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor(cx, cz).clone(), roughness: .85 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor(cx, cz).clone(), roughness: 1, map: earthTex }); // same soil as the tunnel walls
     for (const sgn of [-1, 1]) { // narrow wall pieces either side of the doorway
       const fx = sgn * (DOOR_W / 2 + fill / 2);
-      const f = new THREE.Mesh(new THREE.BoxGeometry(fill, H, T), wallMat); f.position.set(fx, H / 2, 0); g.add(f);
+      const f = new THREE.Mesh(new THREE.BoxGeometry(fill, WALL_H, T), wallMat); f.position.set(fx, WALL_H / 2, 0); g.add(f);
       box(fx - fill / 2, fx + fill / 2, -T / 2, T / 2);
     }
-    const header = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, H - DOOR_H, T), wallMat);
-    header.position.set(0, DOOR_H + (H - DOOR_H) / 2, 0); g.add(header);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, WALL_H - DOOR_H, T), wallMat); // frame stops at wall height
+    header.position.set(0, DOOR_H + (WALL_H - DOOR_H) / 2, 0); g.add(header);
     // leaf fills the whole opening and rests against a doorstop on the inside face, so no light leaks
     const LEAF = 0.05, leafZ = -T / 2 + LEAF / 2 + 0.002;
     doorPivot = new THREE.Group(); doorPivot.position.set(-DOOR_W / 2, 0, leafZ); g.add(doorPivot);
@@ -1257,11 +1257,13 @@ function build() {
     land.rotation.x = -Math.PI / 2; land.position.set(0, 0.001, vd / 2); g.add(land);
     for (const sgn of [-1, 1]) {
       const sx = sgn * (clear / 2 + T / 2);
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(T, H, vd), wallMat); sw.position.set(sx, H / 2, vd / 2); g.add(sw);
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, vd), wallMat); sw.position.set(sx, WALL_H / 2, vd / 2); g.add(sw);
       box(sx - T / 2, sx + T / 2, 0, vd);
     }
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(clear, H), new THREE.MeshBasicMaterial({ color: 0xdff3c8 })); // daylight outside
-    back.rotation.y = Math.PI; back.position.set(0, H / 2, vd); g.add(back);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(clear, WALL_H), new THREE.MeshBasicMaterial({ color: 0xdff3c8 })); // daylight outside
+    back.rotation.y = Math.PI; back.position.set(0, WALL_H / 2, vd); g.add(back);
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(clear + 2 * T, vd), new THREE.MeshStandardMaterial({ color: 0x3a2818, roughness: 1 }));
+    roof.rotation.x = Math.PI / 2; roof.position.set(0, WALL_H, vd / 2); g.add(roof); // the landing's own low roof
     box(-clear / 2, clear / 2, vd, vd + T);
     const outLight = new THREE.PointLight(0xfff4d6, 3, 3.5, 2); outLight.position.set(0, 2, 1.8); g.add(outLight);
     doorOpen = 0; doorSwing = false; doorPivot.rotation.y = 0;
