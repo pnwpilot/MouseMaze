@@ -118,6 +118,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 // Scale: you are a mouse in a burrow. Everything is sized around a mouse whose eyes are at EYE (your view
 // is calibrated to that height in VR). Tunnels: 2.8 grid with thick 0.6 earth walls = 2.2 clear, walls well
 // above eye level (WALL_H) with a rounded dirt ceiling arching high overhead (H), so there's headroom.
+const MOUSE_SCALE = 0.32; // mice are drawn at this fraction of their modelled size
 const S = 2.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 1.51; // walk / run per second
 // Tunnels have an oval cross-section: half-width TA, half-height TB, centred TYC above the floor, so the walls
 // curve up into the ceiling (top at H) and down into a narrow strip of flat floor.
@@ -461,24 +462,46 @@ function makeAvatar(hue) {
   // long thin tail from the rump, trailing along the floor
   const tb = at(0.05, 0);
   const tailCurve = new THREE.CatmullRomCurve3([
-    tb, new THREE.Vector3(0, Math.max(0.1, tb.y - 0.3), tb.z + 0.6), new THREE.Vector3(0.2, 0.05, tb.z + 1.4),
-    new THREE.Vector3(0.6, 0.04, tb.z + 2.2), new THREE.Vector3(0.45, 0.05, tb.z + 2.9), new THREE.Vector3(0.05, 0.12, tb.z + 3.2)]);
+    tb, new THREE.Vector3(0, Math.max(0.1, tb.y - 0.3), tb.z + 0.45), new THREE.Vector3(0.3, 0.05, tb.z + 0.9),
+    new THREE.Vector3(0.8, 0.04, tb.z + 1.0), new THREE.Vector3(1.05, 0.05, tb.z + 0.6), new THREE.Vector3(0.95, 0.1, tb.z + 0.25)]);
   add(new THREE.TubeGeometry(tailCurve, 50, 0.045, 6, false), pink, 0, 0, 0);
+  // Shrink the mouse to MOUSE_SCALE and centre its body on the player's position
+  const body = new THREE.Group(); body.add(...g.children.slice());
+  const bb0 = new THREE.Box3().setFromObject(body);
+  body.scale.setScalar(MOUSE_SCALE); body.position.z = -((bb0.min.z + bb0.max.z) / 2) * MOUSE_SCALE;
+  g.add(body);
+  body.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(body), top = bb.max.y;
+  // the mouse's outermost points (widest per slice, front, back, top): these must stay inside the tunnel
+  const BINS = 8, ext = [], v = new THREE.Vector3();
+  body.traverse(o => {
+    if (!o.isMesh || !o.geometry.attributes.position) return;
+    const pa = o.geometry.attributes.position;
+    for (let i = 0; i < pa.count; i += 2) {
+      v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld);
+      const b = Math.min(BINS - 1, Math.floor((v.z - bb.min.z) / (bb.max.z - bb.min.z + 1e-6) * BINS));
+      for (const [key, val] of [['x' + b, Math.abs(v.x)], ['y' + b, v.y], ['f', -v.z], ['k', v.z]])
+        if (!ext[key] || val > ext[key].val) ext[key] = { val, p: v.clone() };
+    }
+  });
+  const fit = [];
+  for (const key in ext) { const p = ext[key].p; fit.push(p); if (key[0] === 'x') fit.push(new THREE.Vector3(-p.x, p.y, p.z)); }
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); tag.scale.set(1.2, .3, 1); tag.position.y = EYE + .85;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); tag.scale.set(0.9, .225, 1); tag.position.y = top + .3;
   // (legacy shard marker, unused now)
   const carried = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0),
     new THREE.MeshStandardMaterial({ color: 0xffc94d, emissive: 0xff9a1a, emissiveIntensity: 0.8, flatShading: true }));
-  carried.scale.set(1, 1.7, 1); carried.position.y = EYE + .95; carried.visible = false;
+  carried.scale.set(1, 1.7, 1); carried.position.y = top + .45; carried.visible = false;
   // speech bubble for quick messages / chat
   const bc2 = document.createElement('canvas'); bc2.width = 512; bc2.height = 96;
   const btx = new THREE.CanvasTexture(bc2); btx.colorSpace = THREE.SRGBColorSpace;
   const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: btx, depthTest: false })); bubble.renderOrder = 9;
-  bubble.scale.set(1.6, .3, 1); bubble.position.y = EYE + 1.2; bubble.visible = false;
+  bubble.scale.set(1.4, .26, 1); bubble.position.y = top + .6; bubble.visible = false;
   const carriedKey = makeCheese(2.2); carriedKey.position.set(0, EYE - 0.42, -0.95); carriedKey.visible = false; // cheese they carry, held in the mouth
-  g.add(tag, carried, carriedKey, bubble);
-  g.userData = { c, tex, name: null, carried, carriedKey, bubble, bc2, btx, bubbleUntil: 0 };
+  body.add(carriedKey);
+  g.add(tag, carried, bubble);
+  g.userData = { c, tex, name: null, carried, carriedKey, bubble, bc2, btx, bubbleUntil: 0, fit, tx: 0, tz: 0, tyaw: 0 };
   scene.add(g);
   return g;
 }
@@ -504,7 +527,7 @@ function showBubble(av, text) {
 }
 function upsert(id, st) {
   let o = others.get(id);
-  if (!o) { o = { s: st, av: makeAvatar(st.hue), lastSay: st.say ? st.say.t : 0 }; o.av.position.set(st.x, 0, st.z); others.set(id, o); }
+  if (!o) { o = { s: st, av: makeAvatar(st.hue), lastSay: st.say ? st.say.t : 0 }; o.av.position.set(st.x, 0, st.z); Object.assign(o.av.userData, { tx: st.x, tz: st.z, tyaw: st.yaw || 0 }); others.set(id, o); }
   if (st.say && st.say.t !== o.lastSay) { // a new message from this player
     o.lastSay = st.say.t; showBubble(o.av, st.say.m); addChat(st.name, st.say.m, st.hue);
   }
@@ -654,9 +677,7 @@ function showMyFigure(dt) {
   if (!myFigure) {
     const av = makeAvatar(myHue); scene.remove(av);
     myFigure = new THREE.Group(); myFigure.add(av);
-    av.position.set(0, 0, -0.9);            // the mouse's centre sits over the turntable
-    av.scale.setScalar(1);
-    myFigure.scale.setScalar(0.17);
+    myFigure.scale.setScalar(0.45);
     myFigure.position.set(0.48, -0.42, -1.45);
     camera.add(myFigure);
     myFigure.userData.av = av;
@@ -1001,6 +1022,52 @@ const tpMarker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE
 tpMarker.rotation.x = -Math.PI / 2; tpMarker.visible = false; scene.add(tpMarker);
 let tpAiming = false, tpTarget = null;
 const _o = new THREE.Vector3(), _v = new THREE.Vector3();
+// The tunnel's inside, as a signed distance (negative = inside), matching the shader's tunnelSdf
+function tunnelSd(x, y, z) {
+  const n = size, A = TA, B = TB, ex = tunnelUniforms.uExit.value;
+  const ell = (px, py, pz) => (Math.hypot(px / A, py / B, pz / A) - 1) * A;
+  const tubeX = (px, py, pz, L) => Math.max((Math.hypot(py / B, pz / A) - 1) * A, Math.abs(px) - L / 2);
+  const tubeZ = (px, py, pz, L) => Math.max((Math.hypot(py / B, px / A) - 1) * A, Math.abs(pz) - L / 2);
+  const c = Math.floor(x / S), r = Math.floor(z / S), cx = (c + .5) * S, cz = (r + .5) * S, py = y - TYC;
+  const open = (rr, cc, east) => rr >= 0 && cc >= 0 && rr < n && cc < n && (east ? cc < n - 1 && !cells[rr][cc].e : rr < n - 1 && !cells[rr][cc].s);
+  let d = 1e5;
+  if (c >= 0 && r >= 0 && c < n && r < n) d = ell(x - cx, py, z - cz);
+  if (open(r, c, 1)) d = Math.min(d, tubeX(x - cx - S / 2, py, z - cz, S));
+  if (open(r, c - 1, 1)) d = Math.min(d, tubeX(x - cx + S / 2, py, z - cz, S));
+  if (open(r, c, 0)) d = Math.min(d, tubeZ(x - cx, py, z - cz - S / 2, S));
+  if (open(r - 1, c, 0)) d = Math.min(d, tubeZ(x - cx, py, z - cz + S / 2, S));
+  d = Math.min(d, ex.z < .5 ? tubeX(x - ex.x, py, z - ex.y, ex.w) : tubeZ(x - ex.x, py, z - ex.y, ex.w));
+  return d;
+}
+// Place a mouse at (x, z) facing yaw, nudged (and if needed turned) so no part of it pokes out of the tunnel
+const FIT_MARGIN = 0.04;
+function worstFit(pts, x, z, yaw) {
+  const cs = Math.cos(yaw), sn = Math.sin(yaw); let worst = -1e9, wx = 0, wy = 0, wz = 0;
+  for (const p of pts) {
+    const px = x + p.x * cs + p.z * sn, pz = z - p.x * sn + p.z * cs, d = tunnelSd(px, p.y, pz) + FIT_MARGIN;
+    if (d > worst) { worst = d; wx = px; wy = p.y; wz = pz; }
+  }
+  return [worst, wx, wy, wz];
+}
+function fitMouse(pts, x, z, yaw) {
+  const tryYaw = (yw) => {
+    let px = x, pz = z, w;
+    for (let i = 0; i < 8; i++) {
+      w = worstFit(pts, px, pz, yw); if (w[0] <= 0) break;
+      const e = 0.02, gx = tunnelSd(w[1] + e, w[2], w[3]) - tunnelSd(w[1] - e, w[2], w[3]);
+      const gz = tunnelSd(w[1], w[2], w[3] + e) - tunnelSd(w[1], w[2], w[3] - e), gl = Math.hypot(gx, gz) || 1;
+      const step = Math.min(0.25, w[0] + 0.01); px -= gx / gl * step; pz -= gz / gl * step;
+    }
+    return [worstFit(pts, px, pz, yw)[0], px, pz, yw];
+  };
+  let best = tryYaw(yaw);
+  if (best[0] > 0) { // still poking out: turn toward the tunnel's direction a little at a time
+    for (const dy of [0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3, Math.PI / 2, -Math.PI / 2]) {
+      const t = tryYaw(yaw + dy); if (t[0] < best[0]) best = t; if (best[0] <= 0) break;
+    }
+  }
+  return best;
+}
 // Is this point inside an actual wall (no safety margin)?
 function inWall(x, z) {
   for (const w of walls) if (!(w.door && !doorLocked) && x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1) return true;
@@ -1854,11 +1921,14 @@ renderer.setAnimationLoop(() => {
   for (const o of others.values()) {
     const same = o.s.round === round && o.s.ready && !transitioning;
     o.av.visible = same;
-    if (!same) { o.av.position.set(o.s.x, 0, o.s.z); continue; }
-    o.av.position.x += (o.s.x - o.av.position.x) * k;
-    o.av.position.z += (o.s.z - o.av.position.z) * k;
-    let d = o.s.yaw - o.av.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
-    o.av.rotation.y += d * k;
+    const u = o.av.userData;
+    if (!same) { u.tx = o.s.x; u.tz = o.s.z; u.tyaw = o.s.yaw || 0; o.av.position.set(o.s.x, 0, o.s.z); continue; }
+    u.tx += (o.s.x - u.tx) * k; u.tz += (o.s.z - u.tz) * k;
+    let d = o.s.yaw - u.tyaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.tyaw += d * k;
+    // keep the whole mouse inside the tunnel (it's drawn there, its player may be hugging a wall)
+    const f = fitMouse(u.fit, u.tx, u.tz, u.tyaw);
+    o.av.position.set(f[1], 0, f[2]);
+    let dr = f[3] - o.av.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); o.av.rotation.y += dr * Math.min(1, k * 2);
     if (o.av.userData.bubble.visible && performance.now() > o.av.userData.bubbleUntil) o.av.userData.bubble.visible = false;
     const cr = o.av.userData.carried;
     cr.visible = false;
