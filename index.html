@@ -122,7 +122,7 @@ const MOUSE_SCALE = 1; // mice are built at their in-game size
 const S = 2.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 0.75; // walk / run per second
 // Tunnels have an oval cross-section: half-width TA, half-height TB, centred TYC above the floor, so the walls
 // curve up into the ceiling (top at H) and down into a narrow strip of flat floor.
-const TA = 1.15, TB = 1.75, TYC = 1.35, H = TYC + TB, WALL_H = H;
+const TA = 1.15, TB = 1.15, TYC = 0.85, H = TYC + TB, WALL_H = H; // ceiling top at 2.0 m
 const $ = id => document.getElementById(id);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -360,7 +360,7 @@ let transitioning = true, running = false, startTime = 0, endTime = 0, wins = 0,
 const MAX_SHARDS = 8, myTag = Math.random();
 let myShard = -1, shards = [], atExit = false, allFound = false;
 // Exit door (far corner, outer wall): hinged, swings outward onto a lit landing
-const DOOR_W = 1.3, DOOR_H = 2.05; // a little wooden mouse door
+const DOOR_W = 1.1, DOOR_H = 1.35; // a little wooden mouse door
 let doorPivot = null, doorLamp = null, doorInfo = null, doorOpen = 0, doorLocked = true, doorSwing = false; // doorOpen: swing angle in radians
 let limitOn = false, warned = 0, failRound = -1, tries = 1;
 // Multiplayer rounds scatter the layout: random exit wall and a shared random start far from it
@@ -1316,21 +1316,27 @@ function sectionCss(x, z, light) {
 // two chambers. We see their inside surfaces. Where pieces overlap, a shader hides the bits of surface that
 // lie inside another piece, so tunnels flow smoothly into chambers instead of showing inner membranes.
 const tunnelUniforms = { uCells: { value: null }, uN: { value: 1 }, uS: { value: S }, uA: { value: TA }, uB: { value: TB },
-  uYC: { value: TYC }, uExit: { value: new THREE.Vector4(-99, -99, 0, 0) } };
+  uYC: { value: TYC }, uCellCol: { value: null }, uExit: { value: new THREE.Vector4(-99, -99, 0, 0) } };
 const tunnelTex = (() => { const t = earthTex.clone(); t.needsUpdate = true; t.repeat.set(5, 2); return t; })();
 let tunnelMat = null;
 function makeTunnelMaterial() {
+  // One continuous burrow surface built from overlapping pieces (a chamber per cell, a tube per passage).
+  // To hide the joins: each fragment knows which piece it belongs to and is dropped only where it lies inside
+  // ANOTHER piece; the texture is projected in world space (so it runs straight across pieces); and lighting
+  // uses the normal of a smoothly blended distance field, so the joins are shaded as soft, rounded creases.
   const m = new THREE.MeshStandardMaterial({ map: tunnelTex, roughness: 1, side: THREE.BackSide });
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, tunnelUniforms);
-    sh.vertexShader = 'varying vec3 vTW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-      vec4 tw = vec4(transformed, 1.0);
+    sh.vertexShader = 'varying vec3 vTW; varying vec2 vPC; varying float vPT;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 tw = vec4(transformed, 1.0); vec3 col1 = vec3(0., 1., 0.); vec3 org = vec3(0.);
       #ifdef USE_INSTANCING
-        tw = instanceMatrix * tw;
+        tw = instanceMatrix * tw; col1 = instanceMatrix[1].xyz; org = instanceMatrix[3].xyz;
       #endif
-      vTW = (modelMatrix * tw).xyz;`);
-    sh.fragmentShader = `varying vec3 vTW;
-      uniform sampler2D uCells; uniform float uN, uS, uA, uB, uYC; uniform vec4 uExit;
+      vTW = (modelMatrix * tw).xyz;
+      vPC = (modelMatrix * vec4(org, 1.0)).xz;
+      vPT = length(col1) < 2.0 ? 0.0 : (abs(col1.z) > abs(col1.x) ? 2.0 : 1.0); // 0 chamber, 1 tube along x, 2 along z`);
+    sh.fragmentShader = `varying vec3 vTW; varying vec2 vPC; varying float vPT;
+      uniform sampler2D uCells, uCellCol; uniform float uN, uS, uA, uB, uYC; uniform vec4 uExit;
       float bitAtCell(float r, float c, int ch) {
         if (r < 0. || c < 0. || r >= uN || c >= uN) return 0.;
         vec4 t = texture2D(uCells, (vec2(c, r) + 0.5) / uN);
@@ -1339,20 +1345,50 @@ function makeTunnelMaterial() {
       float sdEll(vec3 p) { vec3 rr = vec3(uA, uB, uA); return (length(p / rr) - 1.0) * uA; }
       float sdTubeX(vec3 p, float len) { return max((length(vec2(p.y / uB, p.z / uA)) - 1.0) * uA, abs(p.x) - len * 0.5); }
       float sdTubeZ(vec3 p, float len) { return max((length(vec2(p.y / uB, p.x / uA)) - 1.0) * uA, abs(p.z) - len * 0.5); }
-      float tunnelSdf(vec3 w) {
-        float c = floor(w.x / uS), r = floor(w.z / uS);
-        vec3 cc = vec3((c + 0.5) * uS, uYC, (r + 0.5) * uS);
-        float d = 1e5;
-        if (c >= 0. && r >= 0. && c < uN && r < uN) d = sdEll(w - cc);
-        if (bitAtCell(r, c, 0) > 0.5) d = min(d, sdTubeX(w - cc - vec3(uS * 0.5, 0., 0.), uS));       // east
-        if (bitAtCell(r, c - 1., 0) > 0.5) d = min(d, sdTubeX(w - cc + vec3(uS * 0.5, 0., 0.), uS));  // west
-        if (bitAtCell(r, c, 1) > 0.5) d = min(d, sdTubeZ(w - cc - vec3(0., 0., uS * 0.5), uS));       // south
-        if (bitAtCell(r - 1., c, 1) > 0.5) d = min(d, sdTubeZ(w - cc + vec3(0., 0., uS * 0.5), uS));  // north
-        vec3 e = w - vec3(uExit.x, uYC, uExit.y);                                                     // exit tunnel
-        d = min(d, uExit.z < 0.5 ? sdTubeX(e, uExit.w) : sdTubeZ(e, uExit.w));
+      float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * 0.25; }
+      // this fragment's cell and its openings (looked up once)
+      float gC, gR; bool gIn; vec4 gOpen; // east, west, south, north
+      void cellSetup(vec3 w) {
+        gC = floor(w.x / uS); gR = floor(w.z / uS); gIn = gC >= 0. && gR >= 0. && gC < uN && gR < uN;
+        gOpen = vec4(bitAtCell(gR, gC, 0), bitAtCell(gR, gC - 1., 0), bitAtCell(gR, gC, 1), bitAtCell(gR - 1., gC, 1));
+      }
+      bool isOwn(float t, vec2 c) { return abs(vPT - t) < 0.5 && distance(vPC, c) < 0.05; }
+      // distance to the burrow wall (negative inside). skipOwn: leave out this fragment's own piece.
+      // smooth: blend pieces with rounded creases (for lighting) and include neighbouring chambers.
+      float burrow(vec3 w, bool skipOwn, bool blend) {
+        vec3 cc = vec3((gC + 0.5) * uS, uYC, (gR + 0.5) * uS);
+        float k = 0.4, d = 1e5, x;
+        #define ADD(v) x = v; d = blend ? smin(d, x, k) : min(d, x);
+        if (gIn && !(skipOwn && isOwn(0., cc.xz))) { ADD(sdEll(w - cc)) }
+        vec2 h = vec2(uS * 0.5, 0.);
+        if (gOpen.x > .5 && !(skipOwn && isOwn(1., cc.xz + h.xy))) { ADD(sdTubeX(w - cc - vec3(h.x, 0., 0.), uS)) }
+        if (gOpen.y > .5 && !(skipOwn && isOwn(1., cc.xz - h.xy))) { ADD(sdTubeX(w - cc + vec3(h.x, 0., 0.), uS)) }
+        if (gOpen.z > .5 && !(skipOwn && isOwn(2., cc.xz + h.yx))) { ADD(sdTubeZ(w - cc - vec3(0., 0., h.x), uS)) }
+        if (gOpen.w > .5 && !(skipOwn && isOwn(2., cc.xz - h.yx))) { ADD(sdTubeZ(w - cc + vec3(0., 0., h.x), uS)) }
+        if (blend) {
+          if (gOpen.x > .5) { ADD(sdEll(w - cc - vec3(uS, 0., 0.))) }
+          if (gOpen.y > .5) { ADD(sdEll(w - cc + vec3(uS, 0., 0.))) }
+          if (gOpen.z > .5) { ADD(sdEll(w - cc - vec3(0., 0., uS))) }
+          if (gOpen.w > .5) { ADD(sdEll(w - cc + vec3(0., 0., uS))) }
+        }
+        vec3 e = w - vec3(uExit.x, uYC, uExit.y);
+        float et = uExit.z < 0.5 ? 1. : 2.;
+        if (!(skipOwn && isOwn(et, uExit.xy))) { ADD(et < 1.5 ? sdTubeX(e, uExit.w) : sdTubeZ(e, uExit.w)) }
         return d;
       }
-      ` + sh.fragmentShader.replace('void main() {', 'void main() {\n  if (tunnelSdf(vTW) < -0.03) discard; // inside another tunnel piece: hidden seam');
+      vec3 tGrad;
+      ` + sh.fragmentShader
+        .replace('void main() {', `void main() {
+  cellSetup(vTW);
+  if (burrow(vTW, true, false) < -0.02) discard; // well inside another tunnel piece (a thin overlap is drawn identically, so no gap shows)
+  { const vec2 kk = vec2(1., -1.); const float e = 0.012;
+    tGrad = normalize(kk.xyy * burrow(vTW + kk.xyy * e, false, true) + kk.yyx * burrow(vTW + kk.yyx * e, false, true)
+                    + kk.yxy * burrow(vTW + kk.yxy * e, false, true) + kk.xxx * burrow(vTW + kk.xxx * e, false, true)); }`)
+        .replace('#include <color_fragment>', '  diffuseColor.rgb *= texture2D(uCellCol, vTW.xz / (uS * uN)).rgb; // section colour, blended smoothly between cells')
+        .replace('#include <map_fragment>', `{ vec3 bw = pow(abs(tGrad), vec3(4.)); bw /= (bw.x + bw.y + bw.z);
+    const float TS = 0.42; // texture repeats per metre, the same on every piece
+    diffuseColor *= texture2D(map, vTW.zy * TS) * bw.x + texture2D(map, vTW.xz * TS) * bw.y + texture2D(map, vTW.xy * TS) * bw.z; }`)
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize((viewMatrix * vec4(-tGrad, 0.)).xyz); // smooth burrow normal');
   };
   return m;
 }
@@ -1380,14 +1416,23 @@ function buildTunnels(n) {
   tubes.push([ecx, ecz, dir[0] ? 0 : 1, len]);
   const col = new THREE.Color(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3();
   const tint = (x, z) => { const [h, sa, l] = sectionAt(x, z).pal; return col.setHSL(h, sa, l + 0.06); };
-  const chambers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 30, 18), tunnelMat, n * n);
+  // section colours per cell, read by the shader by world position (so overlapping pieces always match)
+  const cd = new Uint8Array(n * n * 4);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    tint(c * S + S / 2, r * S + S / 2); const i = (r * n + c) * 4;
+    cd[i] = Math.round(Math.min(1, col.r) * 255); cd[i + 1] = Math.round(Math.min(1, col.g) * 255); cd[i + 2] = Math.round(Math.min(1, col.b) * 255); cd[i + 3] = 255;
+  }
+  const ctex = new THREE.DataTexture(cd, n, n, THREE.RGBAFormat); ctex.magFilter = ctex.minFilter = THREE.LinearFilter; ctex.needsUpdate = true;
+  if (tunnelUniforms.uCellCol.value) tunnelUniforms.uCellCol.value.dispose();
+  tunnelUniforms.uCellCol.value = ctex;
+  const chambers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 40, 28), tunnelMat, n * n);
   for (let r = 0, i = 0; r < n; r++) for (let c = 0; c < n; c++, i++) {
     const x = c * S + S / 2, z = r * S + S / 2;
     m4.compose(new THREE.Vector3(x, TYC, z), q.identity(), one.set(TA, TB, TA)); chambers.setMatrixAt(i, m4);
     chambers.setColorAt(i, tint(x, z));
   }
   mazeGroup.add(chambers);
-  const tubeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 30, 2, true), tunnelMat, tubes.length);
+  const tubeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 40, 2, true), tunnelMat, tubes.length);
   const zAxis = new THREE.Vector3(0, 0, 1), xAxis = new THREE.Vector3(1, 0, 0);
   tubes.forEach(([x, z, alongZ, L], i) => {
     if (alongZ) { q.setFromAxisAngle(xAxis, Math.PI / 2); one.set(TA, L, TB); }   // cylinder's length runs along z
@@ -1435,6 +1480,7 @@ function build() {
     for (const [jx, jz] of ends) joints.set(Math.round(jx / S) + ',' + Math.round(jz / S), [jx, jz]);
   });
   mesh.visible = false; // collision only: the tunnels below are what you see
+  mesh.visible = false; // the walls are solid for collisions, but you see the curved tunnel surface, not the boxes
   mazeGroup.add(mesh);
   const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(T * 0.62, T * 0.7, WALL_H, 14), // rounded where tunnels meet
     new THREE.MeshStandardMaterial({ roughness: 1, map: earthTex }), joints.size);
@@ -1443,6 +1489,7 @@ function build() {
     m.makeTranslation(jx, WALL_H / 2, jz); posts.setColorAt(pi, wallColor(jx, jz)); posts.setMatrixAt(pi++, m);
     walls.push({ x0: jx - ht, x1: jx + ht, z0: jz - ht, z1: jz + ht });
   }
+  posts.visible = false;
   posts.visible = false;
   mazeGroup.add(posts);
 
@@ -1470,6 +1517,16 @@ function build() {
     doorInfo = { cx, cz, clear, toLocal };
     const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = rot; mazeGroup.add(g);
     const wallMat = new THREE.MeshStandardMaterial({ color: wallColor(cx, cz).clone(), roughness: 1, map: earthTex }); // same soil as the tunnel walls
+    // only show the earth wall inside the exit tunnel's outline, so it never pokes into a neighbouring tunnel
+    const latX = e.side === 'n' || e.side === 's';
+    wallMat.onBeforeCompile = sh => {
+      sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = 'varying vec3 vWP;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+  { float lat = ${latX ? 'vWP.x - ' + cx.toFixed(3) : 'vWP.z - ' + cz.toFixed(3)};
+    vec2 q = vec2(lat / ${TA.toFixed(3)}, (vWP.y - ${TYC.toFixed(3)}) / ${TB.toFixed(3)});
+    if (dot(q, q) > 1.03) discard; }`);
+    };
+    wallMat.customProgramCacheKey = () => 'doorwall' + e.side + cx + cz;
     const FW = 2 * TA + 0.4, fillW = (FW - DOOR_W) / 2; // the earth wall closing off the tunnel end, around the doorway
     for (const sgn of [-1, 1]) { // wall pieces either side of the doorway
       const fx = sgn * (DOOR_W / 2 + fillW / 2);
