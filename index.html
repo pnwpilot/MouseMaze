@@ -1,0 +1,1752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Quest maze</title>
+<meta name="claude:search" content="A multiplayer 3D first-person maze race built with WebXR for the Meta Quest 3 and other VR headsets. Players share one randomly generated maze with several routes, see each other as colored avatars, and either race to a glowing golden gem or team up in co-op to collect cheese, one piece per mouse, and escape together; players are cartoon mice; a wrist mini-map shows explored corridors, players and a timer. Also playable on desktop and phone with keys, drag and on-screen buttons.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0e14;font-family:system-ui,-apple-system,sans-serif;color:#e8ecf3}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:12px;pointer-events:none}
+.card{background:rgba(11,14,20,.78);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.45;max-width:320px}
+h1{font-size:18px;margin:0 0 4px}
+#lvl{font-weight:700;color:#ffd46b;white-space:nowrap;margin-bottom:6px}
+.side{padding:8px}
+#map{display:block;width:150px;height:auto;border-radius:8px}
+#msg{position:fixed;top:38%;left:50%;transform:translate(-50%,-50%);font-size:28px;font-weight:700;color:#ffd46b;opacity:0;transition:opacity .4s;pointer-events:none;text-shadow:0 2px 14px #000;text-align:center;width:90%;white-space:pre-line}
+#moveHint{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);padding:6px 16px;border-radius:20px;background:rgba(10,14,22,.85);color:#cfe3ff;font-weight:700;font-size:17px;opacity:0;transition:opacity .25s;pointer-events:none}
+#moveHint.on{opacity:1}#moveHint.run{color:#ffc94d}
+#resultMap{position:fixed;top:calc(38% + 70px);left:50%;transform:translateX(-50%);width:min(70vw,340px);pointer-events:none;z-index:4}
+#resultMap[hidden]{display:none}
+#waitMsg{position:fixed;left:50%;top:30%;transform:translateX(-50%);padding:10px 18px;border-radius:14px;background:rgba(10,14,22,.88);color:#ffd46b;font-weight:700;font-size:18px;z-index:6;text-align:center;max-width:90%}
+#waitMsg[hidden]{display:none}
+#choice{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:6;text-align:center;pointer-events:auto}
+#choice[hidden],#bye[hidden]{display:none}
+#choice p{margin:0 0 6px;font-weight:800;color:#fff;text-shadow:0 2px 10px #000}
+#choice div{display:flex;gap:10px}
+#choice button,#againBtn{min-width:130px;min-height:50px;border:0;border-radius:12px;font-size:17px;font-weight:800}
+#contBtn,#againBtn{background:#5ef2a0;color:#04210f}#exitBtn{background:#ff6b6b;color:#2a0505}
+#bye{position:fixed;inset:0;display:grid;place-items:center;background:rgba(5,7,12,.8);z-index:7}
+.byeCard{background:#121826;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:24px;text-align:center;max-width:340px}
+.byeCard h2{margin:0 0 8px;color:#ffd46b}.byeCard p{color:#cfd8ea;margin:0 0 16px}
+#resultMap canvas{width:100%;height:auto;display:block;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+#pad{position:fixed;bottom:80px;left:16px;display:grid;grid-template-columns:repeat(3,56px);gap:6px}
+#pad .run{font-size:15px;font-weight:700}#pad .run[aria-pressed=true]{background:#ffc94d;color:#1a1300}
+#pad button{height:56px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(20,26,38,.8);color:#fff;font-size:22px;touch-action:none;user-select:none}
+@media (pointer:fine){#pad{display:none}}
+#net{position:fixed;right:12px;bottom:80px;width:230px;pointer-events:auto;max-height:max(220px,calc(100vh - 380px));overflow-y:auto;overscroll-behavior:contain}
+#net input{width:100%;box-sizing:border-box;font-size:16px;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:#141a26;color:#fff;margin-top:6px}
+#net button{font-size:15px;padding:7px 12px;border-radius:8px;border:0;background:#ffc94d;color:#1a1300;font-weight:700;margin-top:6px;min-height:36px}
+#net .row{display:flex;gap:6px;align-items:center}
+.seg{display:flex;margin-top:6px;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,.2)}
+#net .seg button{flex:1;margin:0;border-radius:0;background:#141a26;color:#cfd8ea;font-weight:600}
+#net .seg button[aria-pressed=true]{background:#ffc94d;color:#1a1300}
+#net .tog{width:100%;margin-top:6px;background:#141a26;color:#cfd8ea;border:1px solid rgba(255,255,255,.2);font-weight:600}
+#net .tog[aria-pressed=true]{background:#ff8a5b;color:#1a0a00;border-color:transparent}
+#net .tog[hidden]{display:none}
+#net .seg button{font-size:13px}
+#netStatus{color:#9fb6e0;font-size:13px}
+#players{margin-top:6px;font-size:13px}
+.chat{margin-top:8px;border-top:1px solid rgba(255,255,255,.12);padding-top:6px}
+#chatLog{font-size:13px;max-height:84px;overflow:hidden}
+#chatLog div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chatLog b{font-weight:700}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
+#net .quick button{margin:0;font-size:12px;padding:6px 4px;min-height:32px;background:#1a2233;color:#e8ecf3;border:1px solid rgba(255,255,255,.15)}
+#chatForm input{margin-top:6px}
+#voiceBtn[aria-pressed=true]{background:#5ef2a0;color:#04210f;border-color:transparent}
+#players div{display:flex;align-items:center;gap:6px}
+#players i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+@media (max-width:520px){#map{width:105px}.card{font-size:12px;max-width:200px}#net{width:180px}h1{font-size:15px}}
+canvas{touch-action:none;display:block}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="card">
+    <h1>Quest maze</h1>
+    You're a mouse in a burrow! Race: grab a piece of cheese, then be first through the exit door. Co-op: each mouse grabs a piece of cheese, then push the door open and all go through.<br>
+    <b>Quest 3:</b> left stick moves (or aims a teleport), hold left grip or click the stick to run, right stick snap-turns. Turn your left wrist toward you (like checking a watch) for the map, Glide/Teleport and Exit VR.<br>
+    <b>Computer:</b> WASD or arrows, hold Shift to run, drag to look.<br>
+    <b>Phone:</b> buttons (Run toggles running), drag to look.
+  </div>
+  <div class="card side"><div id="lvl">Level 1</div><canvas id="map" width="256" height="380"></canvas></div>
+</div>
+<div id="msg"></div>
+<div id="moveHint" aria-live="polite"></div>
+<div id="resultMap" hidden></div>
+<div id="waitMsg" hidden></div>
+<div id="choice" hidden><p>Continue or Exit?</p><div><button id="contBtn">Continue</button><button id="exitBtn">Exit</button></div></div>
+<div id="bye" hidden><div class="byeCard"><h2>Thanks for playing!</h2><p id="byeStats"></p><button id="againBtn">Play again</button></div></div>
+<div id="pad">
+  <button id="runBtn" class="run" aria-pressed="false">Run</button><button data-k="up">▲</button><span></span>
+  <button data-k="left">⟲</button><button data-k="down">▼</button><button data-k="right">⟳</button>
+</div>
+<div class="card" id="net">
+  <b>Multiplayer</b> <span id="netStatus">starting…</span>
+  <div class="seg" role="group" aria-label="Game mode"><button id="mRace" aria-pressed="true">Race</button><button id="mCoop" aria-pressed="false">Co-op</button></div>
+  <div class="seg" role="group" aria-label="Maze size" id="panelSizes"></div>
+  <button id="limit" class="tog" aria-pressed="false" hidden>Time limit: off</button>
+  <button id="move" class="tog" aria-pressed="false">VR movement: Glide</button>
+  <input id="name" maxlength="16" aria-label="Your name">
+  <div class="row" id="codeRow" hidden><input id="code" maxlength="12" placeholder="Room code" aria-label="Room code"><button id="join">Join</button></div>
+  <div id="players"></div>
+  <div class="chat">
+    <div id="chatLog" aria-live="polite"></div>
+    <div class="quick" id="quickDom"></div>
+    <form id="chatForm" class="row"><input id="chatIn" maxlength="60" placeholder="Message" aria-label="Message to other players" autocomplete="off"><button type="submit">Send</button></form>
+    <button id="voiceBtn" class="tog" aria-pressed="false" hidden>Voice chat: off</button>
+  </div>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// Scale: you are a mouse in a burrow. Everything is sized around a mouse whose eyes are at EYE (your view
+// is calibrated to that height in VR). Tunnels: 2.8 grid with thick 0.6 earth walls = 2.2 clear, walls just
+// above eye level (WALL_H) with a rounded dirt ceiling arching up to H.
+const S = 2.8, H = 2.75, WALL_H = 1.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 1.51; // walk / run per second
+const $ = id => document.getElementById(id);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e14);
+scene.fog = new THREE.Fog(0x120c08, 3, 17); // dark burrow: you can't see far down a tunnel
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+camera.position.set(0, EYE, 0);
+
+scene.background = new THREE.Color(0x120c08);
+scene.add(new THREE.HemisphereLight(0xffd9a8, 0x3a2616, 1.0));
+const glow = new THREE.PointLight(0xffc98a, 7, 15, 1.3); glow.position.set(0, 0.2, 0); camera.add(glow); // the light you carry
+const sun = new THREE.DirectionalLight(0xffe2c0, 0.35);
+sun.position.set(5, 10, 3);
+scene.add(sun);
+
+// Seamless, softly mottled stone floor: no tile lines. Soft blotches are drawn wrapped around the
+// edges so the texture repeats without seams.
+function stoneTexture() {
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), rnd = rngFrom(20261222);
+  g.fillStyle = '#5a4130'; g.fillRect(0, 0, N, N); // packed earth
+  for (let i = 0; i < 90; i++) {
+    const x = rnd() * N, y = rnd() * N, r = 20 + rnd() * 60, light = rnd() < 0.5;
+    for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) {
+      const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      gr.addColorStop(0, light ? 'rgba(150,115,80,0.22)' : 'rgba(30,18,10,0.25)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const floorTex = stoneTexture();
+const earthTex = stoneTexture(); earthTex.repeat.set(1.5, 1); // soil grain on tunnel walls (tinted by section colour)
+floorTex.anisotropy = renderer.capabilities.getMaxAnisotropy(); // keeps the floor crisp at a distance (less shimmer)
+
+// ---------- Banner (visible in VR too) ----------
+const bc = document.createElement('canvas'); bc.width = 1024; bc.height = 256;
+const btex = new THREE.CanvasTexture(bc); btex.colorSpace = THREE.SRGBColorSpace;
+const banner = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3),
+  new THREE.MeshBasicMaterial({ map: btex, transparent: true, depthTest: false }));
+banner.position.set(0, 0, -1.5); banner.renderOrder = 10; banner.visible = false;
+// End-of-maze map: whole maze faint, explored squares lit, start / door / final positions marked
+const resultC = document.createElement('canvas'); resultC.width = resultC.height = 512;
+const resultTex = new THREE.CanvasTexture(resultC); resultTex.colorSpace = THREE.SRGBColorSpace;
+const resultPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5),
+  new THREE.MeshBasicMaterial({ map: resultTex, transparent: true, depthTest: false, depthWrite: false }));
+resultPlane.position.set(0, -0.29, -1.5); resultPlane.renderOrder = 11; resultPlane.visible = false;
+camera.add(resultPlane);
+let resultPending = false;
+function prepareResult() {
+  const n = size, pad = 28, cs = (512 - pad * 2) / n, g = resultC.getContext('2d');
+  g.clearRect(0, 0, 512, 512);
+  g.fillStyle = 'rgba(10,14,22,.94)'; g.beginPath(); g.roundRect(0, 0, 512, 512, 28); g.fill();
+  const mateList = team().filter(o => o.s.seen), mates = mateList.map(o => o.s.seen);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const mine = seen[r]?.[c], who = mine ? null : mateList.find(o => bitAt(o.s.seen, r * n + c));
+    if (!mine && !who) continue;
+    g.fillStyle = mine ? '#35507a' : hslTint(who.s.hue, 0.45); // yours blue, others in their colour
+    g.fillRect(pad + c * cs, pad + r * cs, cs + 0.5, cs + 0.5);
+  }
+  const ex = layout.exit, door = (r, c, d) => ex.r === r && ex.c === c && ex.side === d;
+  const wall = (x1, y1, x2, y2, lit) => { // explored walls in their section colour, the rest faint
+    g.strokeStyle = lit ? sectionCss(((x1 + x2) / 2 - pad) / cs * S, ((y1 + y2) / 2 - pad) / cs * S, true) : 'rgba(150,170,210,.28)';
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  g.lineWidth = Math.max(2, cs * 0.12); g.lineCap = 'round';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const k = cells[r][c], x = pad + c * cs, y = pad + r * cs;
+    const lit = seen[r][c] || mates.some(h => bitAt(h, r * n + c));
+    if (k.n && !door(r, c, 'n')) wall(x, y, x + cs, y, lit);
+    if (k.w && !door(r, c, 'w')) wall(x, y, x, y + cs, lit);
+    if (k.s && !door(r, c, 's')) wall(x, y + cs, x + cs, y + cs, lit);
+    if (k.e && !door(r, c, 'e')) wall(x + cs, y, x + cs, y + cs, lit);
+  }
+  // door (gold) and start (green ring)
+  { const x = pad + ex.c * cs, y = pad + ex.r * cs; g.strokeStyle = '#ffc94d'; g.lineWidth = Math.max(5, cs * 0.25); g.beginPath();
+    if (ex.side === 's') { g.moveTo(x + cs * .15, y + cs); g.lineTo(x + cs * .85, y + cs); }
+    else if (ex.side === 'n') { g.moveTo(x + cs * .15, y); g.lineTo(x + cs * .85, y); }
+    else if (ex.side === 'e') { g.moveTo(x + cs, y + cs * .15); g.lineTo(x + cs, y + cs * .85); }
+    else { g.moveTo(x, y + cs * .15); g.lineTo(x, y + cs * .85); }
+    g.stroke(); }
+  { const st = layout.start; g.strokeStyle = '#5ef2a0'; g.lineWidth = 3; g.beginPath();
+    g.arc(pad + (st.c + .5) * cs, pad + (st.r + .5) * cs, Math.max(5, cs * .3), 0, Math.PI * 2); g.stroke(); }
+  // where everyone ended up
+  const dot = (x, z, color, rad) => { g.fillStyle = color; g.beginPath(); g.arc(pad + x / S * cs, pad + z / S * cs, rad, 0, Math.PI * 2); g.fill(); };
+  for (const o of team()) dot(o.s.x, o.s.z, hsl(o.s.hue), Math.max(4, cs * .22));
+  const p = headPos(); dot(p.x, p.z, '#5ef2a0', Math.max(5, cs * .28));
+  resultTex.needsUpdate = true;
+  resultPending = true;
+}
+function showResult() {
+  resultPlane.visible = true;
+  const box = $('resultMap'); box.textContent = ''; box.append(resultC); box.hidden = false;
+  banner.position.y = 0.22; // lift the message above the map
+}
+function hideResult() { resultPlane.visible = false; $('resultMap').hidden = true; banner.position.y = 0; }
+camera.add(banner);
+function showBanner(text) {
+  const g = bc.getContext('2d');
+  g.clearRect(0, 0, 1024, 256);
+  g.fillStyle = 'rgba(10,14,22,.85)'; g.beginPath(); g.roundRect(8, 8, 1008, 240, 40); g.fill();
+  const [main, sub] = text.split('\n');
+  const fit = (t, fs, weight) => { g.font = `${weight} ${fs}px system-ui, sans-serif`; while (g.measureText(t).width > 960 && fs > 28) { fs -= 4; g.font = `${weight} ${fs}px system-ui, sans-serif`; } };
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  fit(main, sub ? 78 : 92, 'bold'); g.fillStyle = '#ffd46b'; g.fillText(main, 512, sub ? 96 : 132);
+  if (sub) { fit(sub, 54, '600'); g.fillStyle = '#cfe3ff'; g.fillText(sub, 512, 184); }
+  btex.needsUpdate = true; banner.visible = true;
+  const m = $('msg'); m.textContent = text; m.style.opacity = 1;
+}
+function hideBanner() { banner.visible = false; $('msg').style.opacity = 0; }
+
+// ---------- Seeded maze with loops (several routes) ----------
+function rngFrom(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function genMaze(n, seed) {
+  const rnd = rngFrom(seed);
+  const cells = [];
+  for (let r = 0; r < n; r++) { cells.push([]); for (let c = 0; c < n; c++) cells[r].push({ n: 1, s: 1, e: 1, w: 1, v: 0 }); }
+  const stack = [[0, 0]]; cells[0][0].v = 1;
+  while (stack.length) {
+    const [r, c] = stack[stack.length - 1];
+    const nb = [];
+    if (r > 0 && !cells[r - 1][c].v) nb.push([r - 1, c, 'n', 's']);
+    if (r < n - 1 && !cells[r + 1][c].v) nb.push([r + 1, c, 's', 'n']);
+    if (c > 0 && !cells[r][c - 1].v) nb.push([r, c - 1, 'w', 'e']);
+    if (c < n - 1 && !cells[r][c + 1].v) nb.push([r, c + 1, 'e', 'w']);
+    if (!nb.length) { stack.pop(); continue; }
+    const [nr, nc, a, b] = nb[rnd() * nb.length | 0];
+    cells[r][c][a] = 0; cells[nr][nc][b] = 0; cells[nr][nc].v = 1;
+    stack.push([nr, nc]);
+  }
+  // Knock out extra walls: opens most dead ends and adds loops, so there are multiple solutions
+  const removed = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const k = cells[r][c];
+    const open = ['n', 's', 'e', 'w'].filter(d => !k[d]).length;
+    if ((open === 1 && rnd() < 0.6) || rnd() < 0.08) {
+      const o = [];
+      if (r > 0 && k.n) o.push(['n', r - 1, c, 's']);
+      if (r < n - 1 && k.s) o.push(['s', r + 1, c, 'n']);
+      if (c > 0 && k.w) o.push(['w', r, c - 1, 'e']);
+      if (c < n - 1 && k.e) o.push(['e', r, c + 1, 'w']);
+      if (o.length) { const [d, nr, nc, b] = o[rnd() * o.length | 0]; k[d] = 0; cells[nr][nc][b] = 0; removed.push([r, c, d, nr, nc, b]); }
+    }
+  }
+  fixFreestanding(cells, n, removed);
+  return cells;
+}
+
+// Rule: a freestanding wall (a group of joined walls that doesn't touch the outer wall) must be at
+// least 4 segments long and have at least 2 bends. Knocking out walls above can leave short stubs
+// or posts floating; fix each bad group by putting back a knocked-out wall that joins it to the rest
+// (preferring one that anchors it to the outer wall), or, failing that, removing the group.
+function wallGroups(cells, n) {
+  const J = n + 1, id = (r, c) => r * J + c, parent = [...Array(J * J).keys()];
+  const find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
+  const segs = []; // interior wall segments as joint pairs, with which cell walls they are
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const k = cells[r][c];
+    if (c < n - 1 && k.e) segs.push({ a: id(r, c + 1), b: id(r + 1, c + 1), v: true, cell: [r, c, 'e', r, c + 1, 'w'] });
+    if (r < n - 1 && k.s) segs.push({ a: id(r + 1, c), b: id(r + 1, c + 1), v: false, cell: [r, c, 's', r + 1, c, 'n'] });
+  }
+  for (const sg of segs) parent[find(sg.a)] = find(sg.b);
+  const edge = j => { const r = j / J | 0, c = j % J; return r === 0 || c === 0 || r === n || c === n; };
+  const groups = new Map();
+  for (const sg of segs) {
+    const g = find(sg.a);
+    if (!groups.has(g)) groups.set(g, { segs: [], joints: new Set(), anchored: false });
+    const G = groups.get(g); G.segs.push(sg); G.joints.add(sg.a); G.joints.add(sg.b);
+  }
+  for (const G of groups.values()) {
+    for (const j of G.joints) if (edge(j)) G.anchored = true;
+    const hv = new Map(); // joints where a horizontal and a vertical segment meet = bends
+    for (const sg of G.segs) for (const j of [sg.a, sg.b]) { const m = hv.get(j) || 0; hv.set(j, m | (sg.v ? 1 : 2)); }
+    G.bends = [...hv.values()].filter(m => m === 3).length;
+    G.ok = G.anchored || (G.segs.length >= 4 && G.bends >= 2);
+  }
+  return { groups: [...groups.values()], find, id, edge, J };
+}
+function fixFreestanding(cells, n, removed) {
+  for (let guard = 0; guard < 200; guard++) {
+    const { groups, find, id, edge, J } = wallGroups(cells, n);
+    const bad = groups.find(G => !G.ok);
+    if (!bad) return;
+    const jointsOf = ([r, c, d]) => d === 'e' ? [id(r, c + 1), id(r + 1, c + 1)] : d === 'w' ? [id(r, c), id(r + 1, c)]
+      : d === 's' ? [id(r + 1, c), id(r + 1, c + 1)] : [id(r, c), id(r, c + 1)];
+    const anchoredRoot = new Set(groups.filter(G => G.anchored).map(G => find([...G.joints][0])));
+    let best = -1, bestScore = -1;
+    removed.forEach((w, i) => {
+      const [a, b] = jointsOf(w);
+      const inBad = bad.joints.has(a) || bad.joints.has(b);
+      if (!inBad) return;
+      const other = bad.joints.has(a) ? b : a;
+      const score = edge(other) || anchoredRoot.has(find(other)) ? 2 : 1; // anchoring beats merging
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    if (best >= 0) { // put that wall back (closing an extra passage never disconnects the maze)
+      const [r, c, d, nr, nc, b] = removed[best];
+      cells[r][c][d] = 1; cells[nr][nc][b] = 1; removed.splice(best, 1);
+    } else { // nothing to join it to: remove the group entirely
+      for (const sg of bad.segs) { const [r, c, d, nr, nc, b] = sg.cell; cells[r][c][d] = 0; cells[nr][nc][b] = 0; }
+    }
+  }
+}
+
+const SIZES = [[9, 'Small'], [13, 'Medium'], [17, 'Large'], [21, 'Huge']]; // starting size choices (grid squares per side)
+let baseSize = 9; // starting size for this game; each level adds 2, up to 17 (or the chosen size, if bigger)
+try { const v = +localStorage.getItem('qm-size'); if (SIZES.some(([n]) => n === v)) baseSize = v; } catch (e) {}
+const sizeFor = lv => Math.min(baseSize + 2 * (lv - 1), Math.max(17, baseSize));
+const newSeed = () => 1 + Math.floor(Math.random() * 2147483000);
+const nextSeed = s => (Math.imul(s ^ 0x9e3779b9, 2654435761) >>> 0) % 2147483000 + 1; // same on every device
+// Group state (what this player announces): round number, maze seed, level, mode
+let round = 0, seed = newSeed(), level = 1, mode = 'race';
+// Built maze
+let size = sizeFor(1), mazeGroup = null, walls = [], cells = [], seen = [];
+// Round flow
+let transitioning = true, running = false, startTime = 0, endTime = 0, wins = 0, champ = -1, timers = [];
+// Co-op shards: one per player (up to 8), each player carries at most one
+const MAX_SHARDS = 8, myTag = Math.random();
+let myShard = -1, shards = [], atExit = false, allFound = false;
+// Exit door (far corner, outer wall): hinged, swings outward onto a lit landing
+const DOOR_W = 1.3, DOOR_H = 2.05; // a little wooden mouse door
+let doorPivot = null, doorLamp = null, doorInfo = null, doorOpen = 0, doorLocked = true, doorSwing = false; // doorOpen: swing angle in radians
+let limitOn = false, warned = 0, failRound = -1, tries = 1;
+// Multiplayer rounds scatter the layout: random exit wall and a shared random start far from it
+let scatter = false, layout = null;
+// Talking: quick messages / chat (everywhere) and voice chat (PeerJS rooms on your own site)
+// phase: 'play' (in a maze / its countdown), 'choice' (Continue or Exit?), 'out' (exited), 'wait' (waiting to join)
+let phase = 'wait', myChoice = 'pending', waitSince = performance.now();
+let mySay = null, voiceOn = false, voiceAvailable = false, localStream = null, activePeer = null, myPeerId = '';
+const calls = new Map(), audios = new Map(); // co-op time limit
+
+// ---------- Players ----------
+let myName = 'Player ' + (100 + Math.random() * 900 | 0);
+try { myName = localStorage.getItem('qm-name') || myName; } catch (e) {}
+const myHue = Math.random();
+const others = new Map(); // id -> { s: state, av: avatar group }
+let transport = null;
+
+function hsl(h) { return `hsl(${Math.round(h * 360)} 75% 60%)`; }
+function hslTint(h, a) { return `hsla(${Math.round(h * 360)}, 60%, 45%, ${a})`; } // a player's colour, see-through
+function clean(s) {
+  if (!s || typeof s !== 'object') return null;
+  const num = v => typeof v === 'number' && isFinite(v);
+  if (!num(s.x) || !num(s.z) || !Number.isInteger(s.level) || !Number.isInteger(s.seed) || s.level < 1 || s.level > 9999) return null;
+  if (!Number.isInteger(s.round) || s.round < 0 || s.round > 1e6) return null;
+  return {
+    x: s.x, z: s.z, yaw: num(s.yaw) ? s.yaw : 0, level: s.level, seed: s.seed, round: s.round,
+    mode: s.mode === 'coop' ? 'coop' : 'race', ready: s.ready === true,
+    shard: Number.isInteger(s.shard) && s.shard >= 0 && s.shard < MAX_SHARDS ? s.shard : -1,
+    tag: num(s.tag) ? s.tag : 1, atExit: s.atExit === true, limit: s.limit === true, door: num(s.door) ? Math.max(0, Math.min(1.75, s.door)) : 0, fail: Number.isInteger(s.fail) ? s.fail : -1, tries: [1, 2, 3].includes(s.tries) ? s.tries : 1, scatter: s.scatter === true, base: SIZES.some(([n]) => n === s.base) ? s.base : 9,
+    say: s.say && typeof s.say.m === 'string' && typeof s.say.t === 'number' ? { m: s.say.m.slice(0, 60), t: s.say.t } : null,
+    vo: s.vo === true,
+    phase: ['play', 'choice', 'out', 'wait'].includes(s.phase) ? s.phase : 'play',
+    choice: ['pending', 'go', 'out'].includes(s.choice) ? s.choice : 'pending',
+    seen: typeof s.seen === 'string' && /^[0-9a-f]{0,128}$/.test(s.seen) ? s.seen : '',
+    hue: num(s.hue) ? ((s.hue % 1) + 1) % 1 : 0, name: String(s.name ?? 'Player').slice(0, 16) || 'Player',
+    wins: Number.isInteger(s.wins) ? Math.max(0, Math.min(s.wins, 9999)) : 0,
+    champ: Number.isInteger(s.champ) ? s.champ : 0,
+  };
+}
+function makeAvatar(hue) {
+  // A mouse on all fours, sized to the burrow: one smooth teardrop body from rump to pointed snout, held low
+  // with the head slightly raised. Its eyes are at EYE (the same height as your view) and its head is at the
+  // player's position; the body and tail trail behind. It faces -z. Collar = player colour.
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(hue, .75, .55), roughness: .5 }); // collar
+  const fur = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(0.07, .12, .6), roughness: .95 });
+  const belly = new THREE.MeshStandardMaterial({ color: 0xeee6e2, roughness: .95 });
+  const pink = new THREE.MeshStandardMaterial({ color: 0xeea2b0, roughness: .55 });
+  const earPink = new THREE.MeshStandardMaterial({ color: 0xf3b3bf, roughness: .5, side: THREE.DoubleSide });
+  const earBack = new THREE.MeshStandardMaterial({ color: fur.color, roughness: .9, side: THREE.DoubleSide });
+  const black = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: .12, metalness: .1 });
+  const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const ball = (r, seg = 20) => new THREE.SphereGeometry(r, seg, Math.round(seg * .75));
+  // body frame: local +y runs from the rump to the nose, local +z is the back, -z the belly
+  const TILT = 0.3, torso = new THREE.Group();
+  torso.rotation.x = -(Math.PI / 2 - TILT);
+  g.add(torso);
+  const part = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); torso.add(o); return o; };
+  const prof = [[0, 0], [0.38, 0.06], [0.7, 0.28], [0.86, 0.62], [0.88, 1.0], [0.8, 1.38], [0.64, 1.72], [0.5, 1.95],
+    [0.44, 2.12], [0.38, 2.3], [0.29, 2.48], [0.19, 2.64], [0.1, 2.76], [0.045, 2.82], [0, 2.85]].map(([r, y]) => new THREE.Vector2(r, y));
+  part(new THREE.LatheGeometry(prof, 40), fur, 0, 0, 0, 0.95, 1, 0.82); // plump, low body
+  part(ball(1), belly, 0, 1.0, -0.42, 0.62, 0.95, 0.36); // pale belly
+  part(new THREE.TorusGeometry(0.47, 0.05, 8, 30), mat, 0, 1.95, 0).rotation.x = Math.PI / 2; // collar
+  part(ball(0.06, 12), pink, 0, 2.845, 0); // nose
+  const EYE_L = new THREE.Vector3(0, 2.32, 0.14);
+  for (const sx of [-1, 1]) {
+    part(ball(0.1, 18), black, sx * 0.27, EYE_L.y, EYE_L.z);               // big glossy eyes
+    part(ball(0.026, 8), white, sx * 0.32, EYE_L.y + 0.05, EYE_L.z + 0.05);  // highlight
+    const earDir = new THREE.Vector3(sx * 0.55, 1, 0.5).normalize();          // ears: up, forward and out
+    const earQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), earDir);
+    const ear = part(new THREE.CircleGeometry(0.36, 32), earBack, sx * 0.3, 2.08, 0.38); ear.quaternion.copy(earQ);
+    const inner = part(new THREE.CircleGeometry(0.27, 32), earPink, 0, 0, 0); inner.quaternion.copy(earQ);
+    inner.position.copy(ear.position).addScaledVector(earDir, 0.01);
+    for (const a of [-0.2, 0, 0.2]) { // whiskers
+      const wk = part(new THREE.CylinderGeometry(0.005, 0.002, 0.5, 4), black, sx * 0.24, 2.7, -0.02 + a * 0.12);
+      wk.rotation.set(a, 0, sx * (Math.PI / 2 - 0.35));
+    }
+  }
+  // put the eyes at EYE, right at the player's position
+  torso.updateMatrix();
+  const eyeW = EYE_L.clone().applyMatrix4(torso.matrix);
+  torso.position.set(0, EYE - eyeW.y, -0.2 - eyeW.z);
+  torso.updateMatrix();
+  const at = (y, z) => new THREE.Vector3(0, y, z).applyMatrix4(torso.matrix); // body point -> world
+  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); g.add(o); return o; };
+  // four short legs under the body with pink paws
+  const front = at(1.7, -0.35), back = at(0.6, -0.5);
+  for (const [P, rear] of [[front, 0], [back, 1]]) for (const sx of [-1, 1]) {
+    const hgt = Math.max(0.15, P.y);
+    add(new THREE.CylinderGeometry(rear ? 0.14 : 0.1, 0.08, hgt, 10), fur, sx * (rear ? 0.45 : 0.32), hgt / 2, P.z);
+    add(ball(1, 12), pink, sx * (rear ? 0.45 : 0.32), 0.04, P.z - (rear ? 0.2 : 0.1), 0.11, 0.05, rear ? 0.3 : 0.17);
+    if (rear) add(ball(1), fur, sx * 0.48, Math.max(0.35, P.y), P.z + 0.1, 0.3, 0.42, 0.55); // haunches
+  }
+  // long thin tail from the rump, trailing along the floor
+  const tb = at(0.05, 0);
+  const tailCurve = new THREE.CatmullRomCurve3([
+    tb, new THREE.Vector3(0, Math.max(0.1, tb.y - 0.3), tb.z + 0.6), new THREE.Vector3(0.2, 0.05, tb.z + 1.4),
+    new THREE.Vector3(0.6, 0.04, tb.z + 2.2), new THREE.Vector3(0.45, 0.05, tb.z + 2.9), new THREE.Vector3(0.05, 0.12, tb.z + 3.2)]);
+  add(new THREE.TubeGeometry(tailCurve, 50, 0.045, 6, false), pink, 0, 0, 0);
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); tag.scale.set(1.2, .3, 1); tag.position.y = EYE + .85;
+  // (legacy shard marker, unused now)
+  const carried = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffc94d, emissive: 0xff9a1a, emissiveIntensity: 0.8, flatShading: true }));
+  carried.scale.set(1, 1.7, 1); carried.position.y = EYE + .95; carried.visible = false;
+  // speech bubble for quick messages / chat
+  const bc2 = document.createElement('canvas'); bc2.width = 512; bc2.height = 96;
+  const btx = new THREE.CanvasTexture(bc2); btx.colorSpace = THREE.SRGBColorSpace;
+  const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: btx, depthTest: false })); bubble.renderOrder = 9;
+  bubble.scale.set(1.6, .3, 1); bubble.position.y = EYE + 1.2; bubble.visible = false;
+  const carriedKey = makeCheese(2.2); carriedKey.position.set(0, EYE - 0.42, -0.95); carriedKey.visible = false; // cheese they carry, held in the mouth
+  g.add(tag, carried, carriedKey, bubble);
+  g.userData = { c, tex, name: null, carried, carriedKey, bubble, bc2, btx, bubbleUntil: 0 };
+  scene.add(g);
+  return g;
+}
+function setTag(av, name) {
+  if (av.userData.name === name) return;
+  av.userData.name = name;
+  const g = av.userData.c.getContext('2d');
+  g.clearRect(0, 0, 256, 64);
+  g.fillStyle = 'rgba(10,14,22,.75)'; g.beginPath(); g.roundRect(0, 4, 256, 56, 28); g.fill();
+  g.fillStyle = '#fff'; g.font = 'bold 30px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(name, 128, 34, 236);
+  av.userData.tex.needsUpdate = true;
+}
+function showBubble(av, text) {
+  const u = av.userData, g = u.bc2.getContext('2d');
+  g.clearRect(0, 0, 512, 96);
+  g.font = 'bold 40px system-ui, sans-serif';
+  const w = Math.min(500, g.measureText(text).width + 48);
+  g.fillStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.roundRect(256 - w / 2, 6, w, 70, 30); g.fill();
+  g.beginPath(); g.moveTo(240, 74); g.lineTo(256, 92); g.lineTo(272, 74); g.fill();
+  g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 42, 460);
+  u.btx.needsUpdate = true; u.bubble.visible = true; u.bubbleUntil = performance.now() + 5000;
+}
+function upsert(id, st) {
+  let o = others.get(id);
+  if (!o) { o = { s: st, av: makeAvatar(st.hue), lastSay: st.say ? st.say.t : 0 }; o.av.position.set(st.x, 0, st.z); others.set(id, o); }
+  if (st.say && st.say.t !== o.lastSay) { // a new message from this player
+    o.lastSay = st.say.t; showBubble(o.av, st.say.m); addChat(st.name, st.say.m, st.hue);
+  }
+  o.s = st; setTag(o.av, st.name);
+}
+function removeOther(id) {
+  const o = others.get(id); if (!o) return;
+  scene.remove(o.av);
+  o.av.traverse(freeObject);
+  others.delete(id);
+}
+function syncOthers(map) { // map: id -> raw state
+  for (const [id, raw] of map) { const st = clean(raw); if (st) upsert(id, st); }
+  for (const id of [...others.keys()]) if (!map.has(id)) removeOther(id);
+  renderPlayers();
+}
+function renderPlayers() {
+  const list = [{ name: myName + ' (you)', hue: myHue, wins, shard: myShard, atExit, vo: voiceOn }, ...[...others.values()].map(o => o.s)].sort((a, b) => b.wins - a.wins);
+  const box = $('players'); box.textContent = '';
+  for (const p of list) {
+    const row = document.createElement('div'), dot = document.createElement('i'), t = document.createElement('span');
+    dot.style.background = hsl(p.hue);
+    t.textContent = `${p.name} · ${p.wins} ${mode === 'coop' ? 'escape' : 'win'}${p.wins === 1 ? '' : 's'}${p.shard >= 0 ? ' · has cheese ✓' : ''}${mode === 'coop' && p.atExit ? ' · at exit' : ''}${p.vo ? ' · voice' : ''}`;
+    row.append(dot, t); box.append(row);
+  }
+}
+function setNet(t) { $('netStatus').textContent = t; }
+
+const team = () => [...others.values()].filter(o => o.s.round === round);
+// Share of the maze's squares explored: yours, and (co-op) the whole team's shared map
+function exploredText() {
+  const n = size, total = n * n;
+  let mine = 0, teamCount = 0;
+  const mates = mode === 'coop' ? team().filter(o => o.s.seen).map(o => o.s.seen) : [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (seen[r]?.[c]) mine++;
+    if (seen[r]?.[c] || mates.some(h => bitAt(h, r * n + c))) teamCount++;
+  }
+  const pct = v => Math.round(100 * v / total) + '%';
+  return mode === 'coop' && mates.length ? `Team explored ${pct(teamCount)} of the maze (you ${pct(mine)})` : `You explored ${pct(mine)} of the maze`;
+}
+
+// Start a round: optional result message, then build the maze and count down 3-2-1-Go
+function enterRound(r, s, lv, md, msg, lim = limitOn, tr = 1, sc = team().length > 0, bs = baseSize) {
+  timers.forEach(clearTimeout); timers = [];
+  if (running) { running = false; endTime = performance.now(); }
+  round = r; seed = s; level = lv; mode = md; limitOn = lim; tries = tr; scatter = sc; baseSize = bs;
+  updateSizeUI();
+  myShard = -1; atExit = false; allFound = false; warned = 0; transitioning = true;
+  updateModeUI(); renderPlayers();
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const withMap = resultPending && !!msg; resultPending = false;
+  if (withMap) showResult(); else hideResult();
+  if (msg) showBanner(msg);
+  const countdown = t => {
+    later(t, () => { phase = 'play'; hideResult(); hideChoice(); hideWait(); build(); showBanner('3'); });
+    later(t + 800, () => showBanner('2'));
+    later(t + 1600, () => showBanner('1'));
+    later(t + 2400, () => {
+      showBanner(timed() ? `Go! ${tries > 1 ? `Try ${tries} of 3 · ` : ''}${fmt(timeLimit() * 1000)} on the clock` : 'Go!');
+      transitioning = false; running = true; startTime = performance.now();
+    });
+    later(t + 3100, hideBanner);
+  };
+  if (withMap) { phase = 'choice'; myChoice = 'pending'; pendingCountdown = () => countdown(0); showChoice(); } // end of a maze: Continue or Exit?
+  else { phase = 'play'; countdown(msg ? 2200 : 300); }
+}
+// ---- Waiting to join: nobody joins a maze in progress; you join at the next "Continue or Exit?"
+function showWait(text) {
+  const el = $('waitMsg'); el.textContent = text; el.hidden = !text;
+  if (text && renderer.xr.isPresenting) showBanner(text);
+}
+function hideWait() { $('waitMsg').hidden = true; }
+function enterWait() {
+  timers.forEach(clearTimeout); timers = [];
+  phase = 'wait'; myChoice = 'pending'; waitSince = performance.now();
+  running = false; transitioning = true; pendingCountdown = null;
+  hideChoice(); hideResult();
+  showWait('Looking for other players…');
+  if (transport) transport.send(myState());
+}
+function checkWait() {
+  const players = [...others.values()].filter(o => (o.s.phase === 'play' || o.s.phase === 'choice') && o.s.round >= 1);
+  const deciding = players.filter(o => o.s.phase === 'choice');
+  if (deciding.length) { // the group is between mazes: join them now, already marked ready
+    const best = deciding.reduce((a, o) => !a || o.s.round > a.s.round || (o.s.round === a.s.round && o.s.seed < a.s.seed) ? o : a, null).s;
+    hideWait();
+    enterRound(best.round, best.seed, best.level, best.mode, 'Joining the next maze', best.limit, best.tries, best.scatter, best.base);
+    // enterRound without a result map starts a countdown; instead hold for the group's choice
+    timers.forEach(clearTimeout); timers = [];
+    phase = 'choice'; myChoice = 'go'; awaitingChoice = false;
+    pendingCountdown = () => { timers.push(setTimeout(() => { phase = 'play'; hideWait(); build(); showBanner('3'); }, 0));
+      timers.push(setTimeout(() => showBanner('2'), 800)); timers.push(setTimeout(() => showBanner('1'), 1600));
+      timers.push(setTimeout(() => { showBanner('Go!'); transitioning = false; running = true; startTime = performance.now(); }, 2400));
+      timers.push(setTimeout(hideBanner, 3100)); };
+    checkChoice();
+    return;
+  }
+  if (players.length) { showWait('A maze is in progress. You\'ll join the next one.'); return; }
+  if (performance.now() - waitSince > 2500) { // nobody else here: start your own game
+    hideWait(); hideBanner();
+    enterRound(round + 1, newSeed(), Math.max(1, level), mode, null, limitOn, 1, false, baseSize); // carry on from your level
+  }
+}
+
+// ---- "Continue or Exit?" at the end of each maze
+let awaitingChoice = false, pendingCountdown = null;
+function showChoice() {
+  awaitingChoice = true;
+  for (const b of promptButtons) b.mesh.visible = true;
+  chatPlane.position.y = 0.45; // keep messages clear of the buttons
+  $('choice').hidden = false;
+}
+function hideChoice() {
+  awaitingChoice = false;
+  for (const b of promptButtons) b.mesh.visible = false;
+  chatPlane.position.y = -0.62;
+  $('choice').hidden = true;
+}
+function chooseContinue() { // ready for the next maze; it starts once every player has chosen
+  if (!awaitingChoice) return;
+  hideChoice(); myChoice = 'go';
+  if (transport) transport.send(myState());
+  checkChoice();
+}
+// Every player still in the game must choose before the next maze starts (exited / waiting players don't count;
+// a player still finishing the old maze on their screen is waited for).
+function checkChoice() {
+  if (phase !== 'choice' || myChoice !== 'go' || !pendingCountdown) return;
+  const players = [...others.values()].filter(o => o.s.phase === 'play' || o.s.phase === 'choice');
+  const deciding = players.filter(o => o.s.round === round && o.s.phase === 'choice' && o.s.choice === 'pending');
+  const behind = players.filter(o => o.s.round < round && o.s.phase === 'play');
+  const total = players.filter(o => o.s.round === round).length + 1;
+  if (!deciding.length && !behind.length) { const go = pendingCountdown; pendingCountdown = null; showWait(''); go(); return; }
+  showWait(`Waiting for players… (${total - deciding.length - behind.length}/${total + behind.length} ready)`);
+}
+function chooseExit() {
+  if (!awaitingChoice) return;
+  myChoice = 'out'; phase = 'out';
+  if (transport) transport.send(myState());
+  hideChoice(); hideResult(); hideBanner(); hideWait();
+  const sess = renderer.xr.getSession(); if (sess) sess.end();
+  $('byeStats').textContent = `You cleared ${level - 1} ${level - 1 === 1 ? 'maze' : 'mazes'} · ${wins} ${mode === 'coop' ? (wins === 1 ? 'escape' : 'escapes') : (wins === 1 ? 'win' : 'wins')}`;
+  $('bye').hidden = false;
+}
+
+// The group plays whichever round is furthest along (highest round, then lowest seed)
+function checkSync() {
+  if (phase === 'out') return; // exited: not taking part
+  if (phase === 'wait') { checkWait(); return; }
+  if (phase === 'choice') { // deciding: follow a tie-break between two simultaneous winners, then wait for everyone
+    for (const o of others.values()) if (o.s.phase === 'choice' && o.s.round === round && o.s.seed < seed) {
+      seed = o.s.seed; level = o.s.level; scatter = o.s.scatter; baseSize = o.s.base;
+    }
+    checkChoice(); return;
+  }
+  let best = null;
+  for (const o of others.values()) {
+    const s = o.s;
+    if (s.round < 1 || s.phase === 'out' || s.phase === 'wait') continue; // exited / waiting players don't lead
+    if (s.round > round || (s.round === round && s.seed < seed))
+      if (!best || s.round > best.round || (s.round === best.round && s.seed < best.seed)) best = s;
+  }
+  if (best) {
+    let msg = 'Joining the group maze…';
+    if (best.mode !== mode) msg = best.mode === 'coop' ? 'Co-op: find the cheese, one piece each!' : 'Race: first to the gem wins!';
+    else if (best.limit !== limitOn && mode === 'coop') msg = best.limit ? 'Time limit on!' : 'Time limit off';
+    else if (best.fail === best.round && mode === 'coop') {
+      failRound = best.round;
+      msg = best.tries > 1 ? `Time's up! Same maze, try ${best.tries} of 3` : 'Out of tries. Here is a new maze!';
+    }
+    else if (best.level > level && mode === 'race') {
+      const champion = [...others.values()].find(o => o.s.round === best.round && o.s.champ === best.round);
+      msg = (champion ? `${champion.s.name} escaped first!` : 'Next maze!') + '\n' + exploredText(); prepareResult();
+    } else if (best.level > level && mode === 'coop') {
+      wins++; msg = `Team escaped in ${fmt(performance.now() - startTime)}!\n` + exploredText(); prepareResult();
+    }
+    enterRound(best.round, best.seed, best.level, best.mode, msg, best.limit, best.tries, best.scatter, best.base);
+    return;
+  }
+  if (transitioning || !running) return;
+  // If two players grabbed the same shard / key at the same moment, the lower tag keeps it
+  if (myShard >= shardCount()) myShard = -1;
+  if (myShard >= 0 && readyTeam().some(o => o.s.shard === myShard && o.s.tag < myTag)) {
+    myShard = -1; renderPlayers();
+    showBanner(mode === 'race' ? 'Someone grabbed that cheese first!' : 'A teammate grabbed that cheese first!'); timers.push(setTimeout(hideBanner, 2000));
+  }
+  if (mode !== 'coop') return;
+  // Time limit: warnings, then retry the same maze (3 tries), then a new maze of the same size
+  if (timed()) {
+    const left = timeLimit() * 1000 - (performance.now() - startTime);
+    if (left <= 0) {
+      failRound = round + 1;
+      if (tries < 3) enterRound(round + 1, seed, level, 'coop', `Time's up! Same maze, try ${tries + 1} of 3`, limitOn, tries + 1, scatter);
+      else enterRound(round + 1, nextSeed(seed), level, 'coop', 'Out of tries. Here is a new maze!', limitOn, 1);
+      return;
+    }
+    if (left < 10000 && warned < 2) { warned = 2; showBanner('10 seconds left!'); timers.push(setTimeout(hideBanner, 1500)); }
+    else if (left < 30000 && warned < 1) { warned = 1; showBanner('30 seconds left!'); timers.push(setTimeout(hideBanner, 1500)); }
+  }
+  // Once every shard is found, the whole team must meet at the exit
+  const found = collected() === shardCount();
+  if (found && !allFound) {
+    allFound = true;
+    showBanner(atExit && readyTeam().every(o => o.s.atExit) ? 'All the cheese is found!' : 'The door is unlocked! Push it open and everyone go through');
+    timers.push(setTimeout(hideBanner, 2500));
+  } else if (!found) allFound = false; // a shard was dropped (player left)
+  const waiting = team().filter(o => !(o.s.ready && o.s.atExit)).length + (atExit ? 0 : 1);
+  if (found && waiting === 0) {
+    wins++; prepareResult();
+    enterRound(round + 1, nextSeed(seed), level + 1, 'coop', `Cheese collected! Team escaped in ${fmt(performance.now() - startTime)}\n` + exploredText());
+  }
+}
+const atExitCount = () => readyTeam().filter(o => o.s.atExit).length + (atExit ? 1 : 0);
+const readyTeam = () => team().filter(o => o.s.ready);
+const shardCount = () => Math.min(MAX_SHARDS, team().length + 1);
+const heldBy = i => myShard === i || readyTeam().some(o => o.s.shard === i);
+function collected() { let c = 0; for (let i = 0; i < shardCount(); i++) if (heldBy(i)) c++; return c; }
+
+function pickShard(i) {
+  myShard = i; renderPlayers();
+  const left = shardCount() - collected();
+  if (mode === 'race') showBanner('You got the cheese! Now find the door');
+  else showBanner(left ? `You got some cheese! ${left} more to find` : 'You got the last piece of cheese!');
+  timers.push(setTimeout(hideBanner, 2000));
+}
+
+function setMode(md) {
+  if (md === mode || phase !== 'play') return;
+  enterRound(round + 1, newSeed(), level, md, md === 'coop' ? 'Co-op: find the cheese, one piece each!' : 'Race: grab some cheese, then be first through the door!');
+}
+function toggleLimit() {
+  if (phase !== 'play') return;
+  enterRound(round + 1, newSeed(), level, 'coop', limitOn ? 'Time limit off' : 'Time limit on!', !limitOn);
+}
+// Seconds allowed: grows with maze area and team size (shards to find, more people to gather)
+const timed = () => mode === 'coop' && limitOn;
+function timeLimit() {
+  const n = sizeFor(level), players = team().length + 1;
+  return Math.round((30 + n * n * 2.1 + (players - 1) * 15) / 5) * 5;
+}
+function updateModeUI() {
+  $('mRace').setAttribute('aria-pressed', String(mode === 'race'));
+  $('mCoop').setAttribute('aria-pressed', String(mode === 'coop'));
+  $('limit').hidden = mode !== 'coop';
+  $('limit').setAttribute('aria-pressed', String(limitOn));
+  $('limit').textContent = limitOn ? 'Time limit: on' : 'Time limit: off';
+}
+// on-screen clock text: counts down when the time limit is on
+function clockText() {
+  const el = (running ? performance.now() : endTime) - startTime;
+  if (!timed()) return { t: fmt(el), low: false };
+  const left = Math.max(0, timeLimit() * 1000 - (running ? el : 0));
+  return { t: fmt(left + 999), low: running && left < 30000 };
+}
+
+// Explored cells packed as hex so co-op teammates share one map
+function encSeen() {
+  let out = '';
+  for (let i = 0; i < size * size; i += 4) {
+    let v = 0;
+    for (let j = 0; j < 4; j++) { const k = i + j; if (k < size * size && seen[k / size | 0][k % size]) v |= 1 << j; }
+    out += v.toString(16);
+  }
+  return out;
+}
+const bitAt = (hex, k) => (parseInt(hex[k >> 2] || '0', 16) >> (k & 3)) & 1;
+
+// ---------- Mini-map + timer (page corner, and left wrist in VR) ----------
+const mapC = $('map'), mg = mapC.getContext('2d');
+const mapTex = new THREE.CanvasTexture(mapC); mapTex.colorSpace = THREE.SRGBColorSpace;
+const wristMap = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14 * 380 / 256),
+  new THREE.MeshBasicMaterial({ map: mapTex, transparent: true, depthTest: false, depthWrite: false }));
+wristMap.renderOrder = 20; // drawn last and on top, so walls and objects never cover it
+wristMap.visible = false; // shown only in a 'check my watch' pose, see updateWrist()
+for (let i = 0; i < 2; i++) {
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  grip.addEventListener('connected', e => { if (e.data.handedness === 'left') grip.add(wristMap); });
+  grip.addEventListener('disconnected', () => { if (wristMap.parent === grip) grip.remove(wristMap); });
+}
+
+// Wrist buttons: point with the right controller (or right hand) and pull the trigger / pinch
+let moveMode = 'glide'; // per player, remembered on this device
+try { if (localStorage.getItem('qm-move') === 'teleport') moveMode = 'teleport'; } catch (e) {}
+function makeWristButton(y, color, label, action, x = 0, w = 0.14, parent = null, h = 0.035) {
+  const cw = Math.round(64 * w / h), c = document.createElement('canvas'); c.width = cw; c.height = 64;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  mesh.position.set(x, y, 0.001); mesh.renderOrder = 21;
+  (parent || wristMap).add(mesh);
+  const btn = { mesh, hover: false, action, draw() {
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, cw, 64);
+    g.fillStyle = btn.hover ? color : 'rgba(10,14,22,.92)';
+    g.beginPath(); g.roundRect(2, 2, cw - 4, 60, 18); g.fill();
+    g.strokeStyle = color; g.lineWidth = 4; g.stroke();
+    g.fillStyle = btn.hover ? '#111' : '#f2f4f8'; g.font = `bold ${cw < 200 ? 24 : 28}px system-ui, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label(), cw / 2, 34, cw - 16);
+    tex.needsUpdate = true;
+  } };
+  btn.draw();
+  return btn;
+}
+const top = 0.14 * 380 / 256 / 2; // top edge of the map
+const QUICK = ['Over here!', 'Follow me', 'Got cheese!', 'Dead end', 'Wait for me', "Door's open!"];
+const wristButtons = [
+  makeWristButton(top + 0.025, '#ff6b6b', () => '✕  Exit VR', () => { const s = renderer.xr.getSession(); if (s) s.end(); }),
+  makeWristButton(top + 0.066, '#5ee0f2', () => moveMode === 'teleport' ? 'Move: Teleport' : 'Move: Glide', () => setMoveMode(moveMode === 'teleport' ? 'glide' : 'teleport')),
+  // quick messages, two columns under the map
+  ...QUICK.map((q, i) => makeWristButton(-top - 0.022 - (i >> 1) * 0.037, '#ffc94d', () => q, () => say(q), (i & 1 ? 1 : -1) * 0.0355, 0.069)),
+];
+// voice toggle above the others (only where voice works: your own site, not inside Claude)
+const voiceWrist = makeWristButton(top + 0.107, '#5ef2a0', () => voiceOn ? 'Voice: on' : 'Voice: off', () => toggleVoice());
+voiceWrist.mesh.visible = false; wristButtons.push(voiceWrist);
+const promptButtons = [
+  makeWristButton(-0.62, '#5ef2a0', () => 'Continue', () => chooseContinue(), -0.12, 0.21, camera, 0.07),
+  makeWristButton(-0.62, '#ff6b6b', () => 'Exit', () => chooseExit(), 0.12, 0.21, camera, 0.07),
+];
+for (const b of promptButtons) { b.mesh.position.z = -1.5; b.mesh.visible = false; }
+function setMoveMode(m) {
+  moveMode = m;
+  try { localStorage.setItem('qm-move', m); } catch (e) {}
+  wristButtons[1].draw();
+  const b = document.getElementById('move');
+  if (b) { b.textContent = m === 'teleport' ? 'VR movement: Teleport' : 'VR movement: Glide'; b.setAttribute('aria-pressed', String(m === 'teleport')); }
+}
+
+const pointers = [], ray = new THREE.Raycaster(), rotM = new THREE.Matrix4();
+for (let i = 0; i < 2; i++) {
+  const ctrl = renderer.xr.getController(i);
+  rig.add(ctrl);
+  const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0xffffff }));
+  beam.visible = false; ctrl.add(beam);
+  const pt = { ctrl, beam, hand: '', target: null };
+  ctrl.addEventListener('connected', e => { pt.hand = e.data.handedness; });
+  ctrl.addEventListener('disconnected', () => { pt.hand = ''; beam.visible = false; });
+  ctrl.addEventListener('select', () => { if (pt.target) pt.target.action(); });
+  pointers.push(pt);
+}
+// Watch gesture: the panel shows when the side of your left wrist faces your eyes, close to your face
+let wristShow = false, wristFade = 0, wristSide = 1;
+const _face = new THREE.Object3D(), _gq = new THREE.Quaternion();
+const _gx = new THREE.Vector3(), _gp = new THREE.Vector3(), _toHead = new THREE.Vector3();
+function updateWrist(dt) {
+  const grip = wristMap.parent;
+  if (!renderer.xr.isPresenting || !grip) { wristShow = false; wristFade = 0; wristMap.visible = false; return; }
+  const head = headPos();
+  grip.updateMatrixWorld(true);
+  _gx.setFromMatrixColumn(grip.matrixWorld, 0).normalize(); // controller's side axis
+  _gp.setFromMatrixPosition(grip.matrixWorld);
+  _toHead.subVectors(head, _gp);
+  const dist = _toHead.length(); _toHead.normalize();
+  const facing = _gx.dot(_toHead); // +1 / -1: one side of the wrist points straight at your eyes
+  const strength = Math.abs(facing);
+  if (!wristShow && strength > 0.75 && dist < 0.75) { wristShow = true; wristSide = Math.sign(facing) || 1; }
+  else if (wristShow && (strength < 0.4 || dist > 0.85)) wristShow = false; // forgiving once shown
+  if (wristMap.visible || wristShow) {
+    // sit on the side of the wrist that turned toward you (fixed until you lower your arm),
+    // then face your eyes with the text kept upright, so it never flips however far you turn
+    wristMap.position.set(wristSide * 0.05, 0.02, 0.05);
+    _face.position.copy(grip.localToWorld(_gp.copy(wristMap.position)));
+    _face.up.set(0, 1, 0);
+    _face.lookAt(head);
+    grip.getWorldQuaternion(_gq);
+    wristMap.quaternion.copy(_gq.invert().multiply(_face.quaternion));
+  }
+  wristFade = Math.max(0, Math.min(1, wristFade + (wristShow ? 1 : -1) * dt / 0.15));
+  wristMap.visible = wristFade > 0;
+  wristMap.material.opacity = wristFade;
+  for (const b of wristButtons) b.mesh.material.opacity = wristFade;
+  voiceWrist.mesh.visible = voiceAvailable;
+}
+function updatePointers() {
+  const hovered = new Set();
+  for (const pt of pointers) {
+    pt.target = null; pt.beam.visible = false;
+    if (!renderer.xr.isPresenting || !pt.hand || pt.hand === 'left') continue;
+    const targets = [...(wristMap.parent && wristShow ? wristButtons.filter(b => b.mesh.visible) : []),
+      ...(awaitingChoice ? promptButtons : [])];
+    if (!targets.length) continue;
+    rotM.identity().extractRotation(pt.ctrl.matrixWorld);
+    ray.ray.origin.setFromMatrixPosition(pt.ctrl.matrixWorld);
+    ray.ray.direction.set(0, 0, -1).applyMatrix4(rotM);
+    ray.far = 3;
+    const hits = ray.intersectObjects(targets.map(b => b.mesh), false);
+    if (hits.length) {
+      pt.target = targets.find(b => b.mesh === hits[0].object);
+      hovered.add(pt.target);
+      pt.beam.visible = true; pt.beam.scale.z = hits[0].distance;
+    }
+  }
+  for (const b of [...wristButtons, ...promptButtons]) { const h = hovered.has(b); if (h !== b.hover) { b.hover = h; b.draw(); } }
+}
+
+// Teleport: push the left stick forward to aim an arc from the left controller, let go to jump
+const ARC_N = 40;
+const arcGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_N * 3), 3));
+const arcLine = new THREE.Line(arcGeo, new THREE.LineBasicMaterial({ color: 0x5ee0f2 }));
+arcLine.frustumCulled = false; arcLine.visible = false; scene.add(arcLine);
+const tpMarker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0x5ee0f2, side: THREE.DoubleSide }));
+tpMarker.rotation.x = -Math.PI / 2; tpMarker.visible = false; scene.add(tpMarker);
+let tpAiming = false, tpTarget = null;
+const _o = new THREE.Vector3(), _v = new THREE.Vector3();
+// Is this point inside an actual wall (no safety margin)?
+function inWall(x, z) {
+  for (const w of walls) if (!(w.door && !doorLocked) && x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1) return true;
+  return false;
+}
+// Does the straight line between two points cross a wall? (checked every 5 cm)
+function crossesWall(ax, az, bx, bz) {
+  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.05));
+  for (let i = 1; i <= n; i++) if (inWall(ax + (bx - ax) * i / n, az + (bz - az) * i / n)) return true;
+  return false;
+}
+function aimArc(ctrl) {
+  rotM.identity().extractRotation(ctrl.matrixWorld);
+  _o.setFromMatrixPosition(ctrl.matrixWorld);
+  _v.set(0, 0, -1).applyMatrix4(rotM).multiplyScalar(6.5); // arc sized for the tunnels, under the ceiling
+  // If your hand is in (or through) a wall, start the arc from your body instead
+  const head = headPos();
+  if (crossesWall(head.x, head.z, _o.x, _o.z)) { _o.x = head.x; _o.z = head.z; }
+  const pos = arcGeo.attributes.position.array;
+  let n = 0, hit = null, p = _o.clone();
+  const push = q => { pos[n * 3] = q.x; pos[n * 3 + 1] = q.y; pos[n * 3 + 2] = q.z; n++; };
+  push(p);
+  for (let i = 1; i < ARC_N; i++) {
+    const next = p.clone().addScaledVector(_v, 0.04);
+    _v.y -= 9.8 * 0.04;
+    if (crossesWall(p.x, p.z, next.x, next.z) || next.y > H) { push(next); break; } // walls and ceiling block: no teleport
+    if (next.y <= 0) {
+      const t = p.y / (p.y - next.y); next.lerpVectors(p, next, t); next.y = 0; push(next);
+      const [rx, rz] = resolve(next.x, next.z); // nudge away from a wall you landed beside
+      if (!crossesWall(next.x, next.z, rx, rz)) hit = new THREE.Vector3(rx, 0, rz);
+      break;
+    }
+    push(next); p = next;
+  }
+  for (let i = n; i < ARC_N; i++) { pos[i * 3] = pos[(n - 1) * 3]; pos[i * 3 + 1] = pos[(n - 1) * 3 + 1]; pos[i * 3 + 2] = pos[(n - 1) * 3 + 2]; }
+  arcGeo.attributes.position.needsUpdate = true;
+  arcLine.material.color.set(hit ? 0x5ee0f2 : 0xff6b6b);
+  arcLine.visible = true;
+  tpMarker.visible = !!hit;
+  if (hit) tpMarker.position.set(hit.x, 0.02, hit.z);
+  return hit;
+}
+function teleportTo(x, z) {
+  [x, z] = resolve(x, z);
+  const p = headPos();
+  rig.position.x += x - p.x; rig.position.z += z - p.z;
+}
+function endAim() { tpAiming = false; tpTarget = null; arcLine.visible = false; tpMarker.visible = false; }
+const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const f = new THREE.Vector3();
+
+function drawMap() {
+  const n = size, pad = 12, cs = (256 - pad * 2) / n;
+  mg.clearRect(0, 0, 256, 380);
+  mg.fillStyle = 'rgba(10,14,22,.9)'; mg.beginPath(); mg.roundRect(0, 0, 256, 380, 18); mg.fill();
+  // in co-op, teammates' explored cells are added to yours
+  // only YOUR explored squares (other players appear as dots, but not where they've been)
+  const known = (r, c) => seen[r][c];
+  mg.fillStyle = '#2f3a52';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (seen[r][c]) mg.fillRect(pad + c * cs, pad + r * cs, cs, cs);
+  mg.lineWidth = Math.max(2, cs * 0.12); mg.lineCap = 'round';
+  const mapWall = (x1, y1, x2, y2, wx, wz) => { mg.strokeStyle = sectionCss(wx, wz, true); mg.beginPath(); mg.moveTo(x1, y1); mg.lineTo(x2, y2); mg.stroke(); };
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (!known(r, c)) continue;
+    const k = cells[r][c], x = pad + c * cs, y = pad + r * cs, wx = c * S, wz = r * S; // walls in their section colour
+    if (k.n) mapWall(x, y, x + cs, y, wx + S / 2, wz);
+    if (k.s) mapWall(x, y + cs, x + cs, y + cs, wx + S / 2, wz + S);
+    if (k.w) mapWall(x, y, x, y + cs, wx, wz + S / 2);
+    if (k.e) mapWall(x + cs, y, x + cs, y + cs, wx + S, wz + S / 2);
+  }
+  mg.fillStyle = '#ffc94d';
+  // exit door: thick bar on its outer wall, red while locked for you, green once open
+  mg.strokeStyle = (mode === 'race' ? myShard >= 0 : allFound) ? '#40ff70' : '#ff4040'; mg.lineWidth = Math.max(4, cs * 0.22);
+  if (layout && seen[layout.exit.r]?.[layout.exit.c]) { // the door only shows once you've found it
+    const e = layout.exit, x = pad + e.c * cs, y = pad + e.r * cs, a = 0.15 * cs, b = 0.85 * cs;
+    mg.beginPath();
+    if (e.side === 's') { mg.moveTo(x + a, y + cs); mg.lineTo(x + b, y + cs); }
+    else if (e.side === 'n') { mg.moveTo(x + a, y); mg.lineTo(x + b, y); }
+    else if (e.side === 'e') { mg.moveTo(x + cs, y + a); mg.lineTo(x + cs, y + b); }
+    else { mg.moveTo(x, y + a); mg.lineTo(x, y + b); }
+    mg.stroke();
+  }
+  if (!transitioning) {
+    // shards (co-op) / keys (race) appear on the map once you've explored their spot
+    const sc = shardCount(), d = Math.max(4, cs * 0.25);
+    shards.forEach((m, i) => {
+      const { r, c } = m.userData;
+      if (i >= sc || heldBy(i) || !known(r, c)) return;
+      const x = pad + (c + 0.5) * cs, y = pad + (r + 0.5) * cs;
+      mg.fillStyle = '#ffd34d'; mg.beginPath(); mg.moveTo(x - d, y + d * .7); mg.lineTo(x + d * 1.1, y + d * .7); mg.lineTo(x - d, y - d * .8); mg.closePath(); mg.fill(); // cheese wedge
+    });
+  }
+  // other players in this maze
+  for (const o of others.values()) {
+    if (o.s.round !== round || !o.s.ready || transitioning) continue;
+    mg.fillStyle = hsl(o.s.hue); mg.beginPath();
+    mg.arc(pad + o.s.x / S * cs, pad + o.s.z / S * cs, Math.max(4, cs * 0.2), 0, Math.PI * 2); mg.fill();
+  }
+  // me
+  const p = headPos(); camera.getWorldDirection(f);
+  const px = pad + p.x / S * cs, py = pad + p.z / S * cs, a = Math.atan2(f.z, f.x), sz = Math.max(6, cs * 0.35);
+  mg.fillStyle = '#5ef2a0'; mg.beginPath();
+  mg.moveTo(px + Math.cos(a) * sz, py + Math.sin(a) * sz);
+  mg.lineTo(px + Math.cos(a + 2.5) * sz * 0.8, py + Math.sin(a + 2.5) * sz * 0.8);
+  mg.lineTo(px + Math.cos(a - 2.5) * sz * 0.8, py + Math.sin(a - 2.5) * sz * 0.8);
+  mg.fill();
+  // timer + level
+  mg.textBaseline = 'middle';
+  mg.fillStyle = '#ffd46b'; mg.font = 'bold 30px system-ui, sans-serif'; mg.textAlign = 'left';
+  const ck = clockText();
+  if (ck.low) mg.fillStyle = '#ff6b6b';
+  mg.fillText((timed() ? '⏱' : '') + ck.t, pad, 274);
+  mg.fillStyle = '#9fb6e0'; mg.font = '22px system-ui, sans-serif'; mg.textAlign = 'right';
+  { // movement mode, always shown above the timer
+    const m = moveLabel();
+    mg.save(); mg.font = 'bold 18px system-ui, sans-serif'; mg.textAlign = 'left';
+    mg.fillStyle = m === 'RUNNING' ? '#ffc94d' : m === 'TELEPORT' ? '#5ee0f2' : '#9fb6e0';
+    mg.fillText(m, 12, 252); mg.restore();
+  }
+  mg.fillText(mode !== 'coop' ? `Lv ${level} · Race`
+    : allFound ? `Through door ${atExitCount()}/${team().length + 1}`
+    : `${transitioning ? 0 : collected()}/${shardCount()} cheese`, 256 - pad, 274);
+  // scoreboard (✓ = already at the gem in co-op)
+  const list = [{ name: 'You', hue: -1, wins, shard: myShard, atExit }, ...team().map(o => o.s)].sort((x, y) => y.wins - x.wins).slice(0, 4);
+  mg.font = '19px system-ui, sans-serif'; mg.textAlign = 'left';
+  list.forEach((pl, i) => {
+    const y = 306 + i * 21;
+    mg.fillStyle = pl.hue < 0 ? '#5ef2a0' : hsl(pl.hue);
+    mg.beginPath(); mg.arc(pad + 6, y, 6, 0, Math.PI * 2); mg.fill();
+    mg.fillStyle = '#e8ecf3'; mg.fillText((pl.shard >= 0 ? '◆ ' : '') + (mode === 'coop' && pl.atExit ? '◎ ' : '') + pl.name, pad + 20, y, 170);
+    mg.textAlign = 'right'; mg.fillText(String(pl.wins), 256 - pad, y); mg.textAlign = 'left';
+  });
+  mapTex.needsUpdate = true;
+}
+
+// Walking distance (in cells) from one cell to every other, through open passages
+function walkDist(cells, n, r0, c0) {
+  const d = cells.map(row => row.map(() => Infinity)); d[r0][c0] = 0;
+  const q = [[r0, c0]];
+  for (let i = 0; i < q.length; i++) {
+    const [r, c] = q[i], k = cells[r][c], nd = d[r][c] + 1;
+    for (const [w, dr, dc] of [['n', -1, 0], ['s', 1, 0], ['w', 0, -1], ['e', 0, 1]])
+      if (!k[w] && nd < d[r + dr][c + dc]) { d[r + dr][c + dc] = nd; q.push([r + dr, c + dc]); }
+  }
+  return d;
+}
+// Spread shards out: each next shard goes to the cell farthest (by walking) from the start,
+// the exit and every shard already placed. The first few are well spread for any team size.
+const DIRS = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
+function layoutFor(cells, n, seed, sc) {
+  if (!sc) return { exit: { r: n - 1, c: n - 1, side: 's' }, start: { r: 0, c: 0 } };
+  const rnd = rngFrom(seed ^ 0x6a09e667), side = 'nsew'[rnd() * 4 | 0], i = rnd() * n | 0;
+  const exit = side === 'n' ? { r: 0, c: i, side } : side === 's' ? { r: n - 1, c: i, side }
+    : side === 'e' ? { r: i, c: n - 1, side } : { r: i, c: 0, side };
+  const d = walkDist(cells, n, exit.r, exit.c);
+  let max = 0; for (const row of d) for (const v of row) max = Math.max(max, v);
+  const far = []; // start somewhere at least 75% of the longest walk away from the door
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (d[r][c] >= max * 0.75) far.push({ r, c });
+  return { exit, start: far[rnd() * far.length | 0] };
+}
+function shardSpots(cells, n, rnd, start, exit) {
+  const near = cells.map(row => row.map(() => Infinity));
+  const absorb = d => { for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) near[r][c] = Math.min(near[r][c], d[r][c]); };
+  absorb(walkDist(cells, n, start.r, start.c));
+  absorb(walkDist(cells, n, exit.r, exit.c).map(row => row.map(v => v * 1.5))); // exit counts a bit less
+  const spots = [];
+  for (let i = 0; i < MAX_SHARDS; i++) {
+    let best = null, bestScore = -1;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const score = near[r][c] + rnd() * 0.5; // small seeded jitter breaks ties
+      if (near[r][c] > 0 && score > bestScore) { bestScore = score; best = [r, c]; }
+    }
+    if (!best) break;
+    spots.push(best);
+    absorb(walkDist(cells, n, best[0], best[1]));
+  }
+  return spots;
+}
+
+// ---------- Cheese: a yellow wedge with holes (the pickup in both modes) ----------
+const cheeseMat = new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0x7a5200, emissiveIntensity: 0.45, roughness: .55 });
+const rindMat = new THREE.MeshStandardMaterial({ color: 0xe8b830, emissive: 0x5a3c00, emissiveIntensity: 0.3, roughness: .6 });
+let cheeseGeo = null;
+// Free GPU memory for a removed object, but keep the shared cheese shape and materials (reused every maze)
+function freeObject(o) {
+  if (o.geometry && o.geometry !== cheeseGeo) o.geometry.dispose();
+  for (const m of [].concat(o.material || [])) {
+    if (m === cheeseMat || m === rindMat) continue;
+    if (m.map && m.map !== floorTex && m.map !== earthTex) m.map.dispose();
+    m.dispose();
+  }
+}
+function makeCheese(scale = 1) {
+  if (!cheeseGeo) { // a wedge seen from above, with holes punched through, then given thickness
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.12, -0.1); sh.lineTo(0.2, -0.1); sh.lineTo(-0.12, 0.14); sh.closePath();
+    for (const [x, y, r] of [[-0.05, -0.03, 0.026], [0.06, -0.055, 0.017], [-0.075, 0.07, 0.019]]) {
+      const h = new THREE.Path(); h.absarc(x, y, r, 0, Math.PI * 2, true); sh.holes.push(h);
+    }
+    cheeseGeo = new THREE.ExtrudeGeometry(sh, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2, curveSegments: 10 });
+    cheeseGeo.center();
+  }
+  const g = new THREE.Group();
+  const wedge = new THREE.Mesh(cheeseGeo, [cheeseMat, rindMat]); // top/bottom faces, then the sides
+  wedge.rotation.x = -Math.PI / 2; g.add(wedge);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+// ---------- Wall colour sections ----------
+// The maze is split into regions (4, or 6 in big mazes); every wall takes its region's colour.
+const SECTION_PAL = [ // [hue, saturation, lightness]: earth tones
+  [0.04, 0.45, 0.38], // red clay
+  [0.10, 0.40, 0.55], // sand
+  [0.07, 0.35, 0.30], // dark loam
+  [0.11, 0.55, 0.44], // ochre
+  [0.08, 0.08, 0.45], // grey stone
+  [0.06, 0.28, 0.22], // peat
+];
+let sectionCenters = [];
+function makeSections(n, seed) { // spread-out centres: each next one as far as possible from the others
+  const k = n >= 17 ? 6 : 4, rnd = rngFrom(seed ^ 0x3c6ef372);
+  const pts = [[rnd() * n * S, rnd() * n * S]];
+  while (pts.length < k) {
+    let best = null, bd = -1;
+    for (let i = 0; i < 60; i++) {
+      const q = [rnd() * n * S, rnd() * n * S];
+      const d = Math.min(...pts.map(p => Math.hypot(p[0] - q[0], p[1] - q[1])));
+      if (d > bd) { bd = d; best = q; }
+    }
+    pts.push(best);
+  }
+  // shuffle which colour goes where, so layouts differ round to round
+  const order = SECTION_PAL.map((_, i) => i).sort(() => rnd() - 0.5);
+  sectionCenters = pts.map((p, i) => ({ x: p[0], z: p[1], pal: SECTION_PAL[order[i]] }));
+}
+function sectionAt(x, z) {
+  let best = sectionCenters[0], bd = Infinity;
+  for (const sc of sectionCenters) { const d = (sc.x - x) ** 2 + (sc.z - z) ** 2; if (d < bd) { bd = d; best = sc; } }
+  return best;
+}
+// colour of a wall at world (x, z), as CSS for the maps; light = brighter version for map lines
+function sectionCss(x, z, light) {
+  const [h, sa, l] = sectionAt(x, z).pal;
+  return `hsl(${Math.round(h * 360)} ${Math.round(sa * 100 + (light ? 15 : 0))}% ${Math.round((l + (light ? 0.18 : 0)) * 100)}%)`;
+}
+
+// ---------- Build a level ----------
+function build() {
+  if (mazeGroup) { scene.remove(mazeGroup); mazeGroup.traverse(freeObject); }
+  mazeGroup = new THREE.Group(); scene.add(mazeGroup); walls = [];
+  size = sizeFor(level);
+  const n = size, segs = [];
+  cells = genMaze(n, seed);
+  seen = cells.map(row => row.map(() => false));
+  layout = layoutFor(cells, n, seed, scatter);
+  const ex = layout.exit, isDoor = (r, c, side) => ex.r === r && ex.c === c && ex.side === side;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const k = cells[r][c];
+    if (k.n && !isDoor(r, c, 'n')) segs.push([c * S + S / 2, r * S, true]);
+    if (k.w && !isDoor(r, c, 'w')) segs.push([c * S, r * S + S / 2, false]);
+    if (r === n - 1 && k.s && !isDoor(r, c, 's')) segs.push([c * S + S / 2, (r + 1) * S, true]);
+    if (c === n - 1 && k.e && !isDoor(r, c, 'e')) segs.push([(c + 1) * S, r * S + S / 2, false]);
+  }
+  // Wall panels stop short of each joint, and a post fills every joint, so no two surfaces
+  // overlap (overlapping same-plane faces flicker in VR: "z-fighting").
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(S - T, WALL_H, T),
+    new THREE.MeshStandardMaterial({ roughness: 1, map: earthTex }), segs.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color(),
+    one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), hw = (S - T) / 2, ht = T / 2;
+  // one smooth color gradient across the whole maze; posts use the same gradient, so joints are invisible
+  makeSections(n, seed);
+  const wallColor = (x, z) => { const [h, sa, l] = sectionAt(x, z).pal; return col.setHSL(h, sa, l); };
+  const joints = new Map();
+  segs.forEach(([x, z, h], i) => {
+    q.setFromAxisAngle(up, h ? 0 : Math.PI / 2);
+    m.compose(new THREE.Vector3(x, WALL_H / 2, z), q, one);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, wallColor(x, z));
+    walls.push(h ? { x0: x - hw, x1: x + hw, z0: z - ht, z1: z + ht } : { x0: x - ht, x1: x + ht, z0: z - hw, z1: z + hw });
+    // the two grid corners this panel connects
+    const ends = h ? [[x - S / 2, z], [x + S / 2, z]] : [[x, z - S / 2], [x, z + S / 2]];
+    for (const [jx, jz] of ends) joints.set(Math.round(jx / S) + ',' + Math.round(jz / S), [jx, jz]);
+  });
+  mazeGroup.add(mesh);
+  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(T * 0.62, T * 0.7, WALL_H, 14), // rounded where tunnels meet
+    new THREE.MeshStandardMaterial({ roughness: 1, map: earthTex }), joints.size);
+  let pi = 0;
+  for (const [jx, jz] of joints.values()) {
+    m.makeTranslation(jx, WALL_H / 2, jz); posts.setColorAt(pi, wallColor(jx, jz)); posts.setMatrixAt(pi++, m);
+    walls.push({ x0: jx - ht, x1: jx + ht, z0: jz - ht, z1: jz + ht });
+  }
+  mazeGroup.add(posts);
+
+  const fs = n * S;
+  floorTex.repeat.set(n * S / 5, n * S / 5); // one earth patch every 5 units, unrelated to the maze grid
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(fs, fs), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(fs / 2, 0, fs / 2);
+  mazeGroup.add(floor);
+  // rounded dirt ceiling: a shallow dome over every cell, arching from the wall tops up to H
+  const domeGeo = new THREE.SphereGeometry(1, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const domes = new THREE.InstancedMesh(domeGeo, new THREE.MeshStandardMaterial({ map: earthTex, color: 0x8a6448, roughness: 1, side: THREE.BackSide }), n * n);
+  const dm = new THREE.Matrix4(), dq = new THREE.Quaternion(), dsc = new THREE.Vector3(S * 0.72, H - WALL_H + 0.05, S * 0.72);
+  for (let r = 0, i = 0; r < n; r++) for (let c = 0; c < n; c++, i++) {
+    dm.compose(new THREE.Vector3(c * S + S / 2, WALL_H - 0.05, r * S + S / 2), dq, dsc); domes.setMatrixAt(i, dm);
+  }
+  mazeGroup.add(domes);
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(fs + 8, fs + 8), new THREE.MeshStandardMaterial({ color: 0x24170e, roughness: 1 }));
+  ceiling.rotation.x = Math.PI / 2; ceiling.position.set(fs / 2, H + 0.02, fs / 2);
+  mazeGroup.add(ceiling);
+
+  // ---- Exit door: in an outer wall, hinged on one side, swings outward onto a lit landing ----
+  // Built in a local frame (door centre at origin, wall along x, outside = +z), then turned to face out.
+  {
+    const e = layout.exit, clear = S - T, fill = (clear - DOOR_W) / 2, vd = 2.6;
+    const cx = e.side === 'e' ? n * S : e.side === 'w' ? 0 : e.c * S + S / 2;
+    const cz = e.side === 's' ? n * S : e.side === 'n' ? 0 : e.r * S + S / 2;
+    const rot = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[e.side];
+    const cs = Math.round(Math.cos(rot)), sn = Math.round(Math.sin(rot));
+    const toWorld = (lx, lz) => [cx + lx * cs + lz * sn, cz - lx * sn + lz * cs];
+    const toLocal = (x, z) => { const dx = x - cx, dz = z - cz; return [dx * cs - dz * sn, dx * sn + dz * cs]; };
+    const box = (x0, x1, z0, z1, extra) => { // local rectangle -> world collision box
+      const [ax, az] = toWorld(x0, z0), [bx, bz] = toWorld(x1, z1);
+      walls.push(Object.assign({ x0: Math.min(ax, bx), x1: Math.max(ax, bx), z0: Math.min(az, bz), z1: Math.max(az, bz) }, extra));
+    };
+    doorInfo = { cx, cz, clear, toLocal };
+    const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = rot; mazeGroup.add(g);
+    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor(cx, cz).clone(), roughness: .85 });
+    for (const sgn of [-1, 1]) { // narrow wall pieces either side of the doorway
+      const fx = sgn * (DOOR_W / 2 + fill / 2);
+      const f = new THREE.Mesh(new THREE.BoxGeometry(fill, H, T), wallMat); f.position.set(fx, H / 2, 0); g.add(f);
+      box(fx - fill / 2, fx + fill / 2, -T / 2, T / 2);
+    }
+    const header = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, H - DOOR_H, T), wallMat);
+    header.position.set(0, DOOR_H + (H - DOOR_H) / 2, 0); g.add(header);
+    // leaf fills the whole opening and rests against a doorstop on the inside face, so no light leaks
+    const LEAF = 0.05, leafZ = -T / 2 + LEAF / 2 + 0.002;
+    doorPivot = new THREE.Group(); doorPivot.position.set(-DOOR_W / 2, 0, leafZ); g.add(doorPivot);
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: .7 });
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, DOOR_H, LEAF), wood);
+    leaf.position.set(DOOR_W / 2, DOOR_H / 2, 0); doorPivot.add(leaf);
+    // casing / doorstop around the opening on the inside face, overlapping the leaf edges by 3 cm
+    const trim = new THREE.MeshStandardMaterial({ color: 0x45301f, roughness: .7 }), TW = 0.08, TD = 0.025, OV = 0.03;
+    const tz = -T / 2 - TD / 2;
+    for (const sgn of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(TW, DOOR_H + TW - OV, TD), trim);
+      side.position.set(sgn * (DOOR_W / 2 + TW / 2 - OV), (DOOR_H + TW - OV) / 2, tz); g.add(side);
+    }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W + 2 * (TW - OV), TW, TD), trim);
+    top.position.set(0, DOOR_H - OV + TW / 2, tz); g.add(top);
+    for (const py of [0.55, 1.45]) { // raised panels on the inside face
+      const pnl = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W - 0.24, 0.7, 0.015), new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: .75 }));
+      pnl.position.set(DOOR_W / 2, py, -0.032); doorPivot.add(pnl);
+    }
+    const brass = new THREE.MeshStandardMaterial({ color: 0xd8b25a, metalness: .8, roughness: .3 });
+    for (const kz of [-0.055, 0.055]) { const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), brass); knob.position.set(DOOR_W - 0.1, 1.0, kz); doorPivot.add(knob); }
+    doorLamp = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff4040 }));
+    doorLamp.position.set(0, DOOR_H + 0.14, -T / 2 - 0.04); g.add(doorLamp);
+    box(-DOOR_W / 2, DOOR_W / 2, -T / 2, T / 2, { door: true }); // solid while locked
+    const land = new THREE.Mesh(new THREE.PlaneGeometry(clear, vd), new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 1 }));
+    land.rotation.x = -Math.PI / 2; land.position.set(0, 0.001, vd / 2); g.add(land);
+    for (const sgn of [-1, 1]) {
+      const sx = sgn * (clear / 2 + T / 2);
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(T, H, vd), wallMat); sw.position.set(sx, H / 2, vd / 2); g.add(sw);
+      box(sx - T / 2, sx + T / 2, 0, vd);
+    }
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(clear, H), new THREE.MeshBasicMaterial({ color: 0xdff3c8 })); // daylight outside
+    back.rotation.y = Math.PI; back.position.set(0, H / 2, vd); g.add(back);
+    box(-clear / 2, clear / 2, vd, vd + T);
+    const outLight = new THREE.PointLight(0xfff4d6, 3, 3.5, 2); outLight.position.set(0, 2, 1.8); g.add(outLight);
+    doorOpen = 0; doorSwing = false; doorPivot.rotation.y = 0;
+  }
+
+  // Pickups spread around the maze (same spots on every device): gem shards in co-op, keys in race
+  shards = [];
+  if (mode === 'race') {
+    const pick = rngFrom(seed ^ 0x2545f491);
+    shardSpots(cells, n, pick, layout.start, layout.exit).forEach(([r, c]) => {
+      const m = makeCheese(3.2);
+      m.position.set(c * S + S / 2, 0.55, r * S + S / 2);
+      m.userData = { r, c, phase: pick() * 6 };
+      mazeGroup.add(m); shards.push(m);
+    });
+  } else {
+    const pick = rngFrom(seed ^ 0x2545f491);
+
+    shardSpots(cells, n, pick, layout.start, layout.exit).forEach(([r, c]) => {
+      const m = makeCheese(3.2);
+      m.position.set(c * S + S / 2, 0.55, r * S + S / 2);
+      m.userData = { r, c, phase: pick() * 6 };
+      mazeGroup.add(m); shards.push(m);
+    });
+  }
+
+  { // start cell, facing down an open corridor
+    const st = layout.start, k = cells[st.r][st.c], dir = ['s', 'e', 'n', 'w'].find(d => !k[d]) || 's';
+    const [dx, dz] = DIRS[dir];
+    placePlayer(st.c * S + S / 2, st.r * S + S / 2, Math.atan2(-dx, -dz));
+  }
+  $('lvl').textContent = `Level ${level} · ${n}×${n} · ${mode === 'coop' ? 'Co-op' : 'Race'}${timed() ? ` · try ${tries}/3` : ''}`;
+  startTime = endTime = 0;
+}
+
+// ---------- Movement ----------
+function headPos() { rig.updateMatrixWorld(true); return camera.getWorldPosition(new THREE.Vector3()); }
+function placePlayer(x, z, yaw) {
+  rig.rotation.y = yaw; rig.position.set(x, rig.position.y, z); // keep the eye-height offset
+  const p = headPos(); rig.position.x += x - p.x; rig.position.z += z - p.z;
+}
+function blocked(x, z) {
+  for (const w of walls) if (!(w.door && !doorLocked) && x > w.x0 - R && x < w.x1 + R && z > w.z0 - R && z < w.z1 + R) return true;
+  return false;
+}
+// Treat the player as a circle of radius R: push it out of any wall it overlaps (along the
+// shortest way out), so it slides along walls and can always walk out if it starts inside one.
+function resolve(x, z) {
+  for (let it = 0; it < 4; it++) {
+    let moved = false;
+    for (const w of walls) {
+      if (w.door && !doorLocked) continue;
+      const cx = Math.max(w.x0, Math.min(x, w.x1)), cz = Math.max(w.z0, Math.min(z, w.z1));
+      const dx = x - cx, dz = z - cz, d2 = dx * dx + dz * dz;
+      if (d2 >= R * R) continue;
+      if (d2 > 1e-10) { const d = Math.sqrt(d2), k = (R - d) / d; x += dx * k; z += dz * k; }
+      else { // centre is inside the wall itself: leave by the nearest face
+        const l = x - w.x0, r = w.x1 - x, t = z - w.z0, b = w.z1 - z, m = Math.min(l, r, t, b);
+        if (m === l) x = w.x0 - R; else if (m === r) x = w.x1 + R; else if (m === t) z = w.z0 - R; else z = w.z1 + R;
+      }
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return [x, z];
+}
+function move(dx, dz) {
+  const p = headPos();
+  // small steps so a fast move can't skip through a thin wall
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.05));
+  let x = p.x, z = p.z;
+  for (let i = 0; i < steps; i++) [x, z] = resolve(x + dx / steps, z + dz / steps);
+  rig.position.x += x - p.x; rig.position.z += z - p.z;
+}
+function turn(a) {
+  const p = headPos(); rig.rotation.y += a;
+  const p2 = headPos(); rig.position.x += p.x - p2.x; rig.position.z += p.z - p2.z;
+}
+
+function reachGem() {
+  wins++; champ = round + 1; prepareResult();
+  enterRound(round + 1, newSeed(), level + 1, 'race', `You escaped in ${fmt(performance.now() - startTime)}!\n` + exploredText());
+}
+
+function myState() {
+  const p = headPos(); camera.getWorldDirection(f);
+  return {
+    x: +p.x.toFixed(2), z: +p.z.toFixed(2), yaw: +Math.atan2(-f.x, -f.z).toFixed(2),
+    round, level, seed, mode, ready: !transitioning, shard: myShard, tag: myTag, atExit, limit: limitOn, door: +doorOpen.toFixed(2), fail: failRound, tries, scatter, base: baseSize, say: mySay, vo: voiceOn, phase, choice: myChoice,
+    seen: !transitioning ? encSeen() : '', // explored squares, shared in race and co-op
+    hue: myHue, name: myName, wins, champ,
+  };
+}
+
+// ---------- Networking ----------
+// Inside Claude: the page's live room (everyone who has it open).
+async function startRoom() {
+  let room = null;
+  try { room = await window.claude.use('room'); } catch (e) {}
+  if (!room) { setNet('· not available here'); return; }
+  transport = { send: st => room.presence({ s: st }).catch(() => {}) };
+  room.onPeers(ch => {
+    const map = new Map();
+    for (const p of ch.peers) if (!p.sameTab && p.kind === 'viewer' && p.presence && p.presence.s) map.set(p.peer, p.presence.s);
+    syncOthers(map);
+    setNet(others.size ? `· ${others.size + 1} playing` : '· share this page to race friends');
+  }, () => { setNet('· not available here'); transport = null; syncOthers(new Map()); });
+  setNet('· share this page to race friends');
+}
+
+// Self-hosted (e.g. on Netlify): PeerJS with a room code. First to use a code hosts.
+function loadScript(src) {
+  return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); });
+}
+let peerObj = null;
+async function startPeer(code) {
+  enterWait();
+  if (peerObj) { peerObj.destroy(); peerObj = null; syncOthers(new Map()); }
+  setNet(`· connecting to ${code}…`);
+  try { if (!window.Peer) await loadScript('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'); }
+  catch (e) { setNet('· could not load networking'); return; }
+  const hostId = 'questmaze-v1-' + code;
+  const host = new window.Peer(hostId);
+  peerObj = host;
+  const conns = new Set(), states = new Map();
+  host.on('open', () => {
+    setNet(`· hosting room ${code}`);
+    activePeer = host; myPeerId = hostId; host.on('call', handleIncomingCall);
+    transport = { send: st => {
+      const all = Object.fromEntries(states); all[hostId] = st;
+      for (const c of conns) if (c.open) c.send({ states: all });
+    } };
+  });
+  host.on('connection', conn => {
+    conns.add(conn);
+    conn.on('data', d => { states.set(conn.peer, d); syncOthers(states); });
+    conn.on('close', () => { conns.delete(conn); states.delete(conn.peer); syncOthers(states); });
+  });
+  host.on('error', e => {
+    if (e.type === 'unavailable-id') { host.destroy(); joinAsClient(code, hostId); }
+    else setNet(`· connection problem (${e.type})`);
+  });
+}
+function joinAsClient(code, hostId) {
+  const me = new window.Peer();
+  peerObj = me;
+  me.on('open', () => {
+    activePeer = me; myPeerId = me.id; me.on('call', handleIncomingCall);
+    const conn = me.connect(hostId, { serialization: 'json' });
+    conn.on('open', () => { setNet(`· joined room ${code}`); transport = { send: st => conn.open && conn.send(st) }; });
+    conn.on('data', d => {
+      if (!d || typeof d.states !== 'object') return;
+      const map = new Map(Object.entries(d.states).filter(([id]) => id !== me.id));
+      syncOthers(map);
+    });
+    conn.on('close', () => { transport = null; syncOthers(new Map()); setNet('· host left the room'); });
+  });
+  me.on('error', e => setNet(`· connection problem (${e.type})`));
+}
+const cleanCode = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+
+// ---------- Talking to other players ----------
+// Messages show as a speech bubble over the sender, in the side panel, and as a line at the bottom of
+// your view in VR. Everything another player sends is plain text (never markup).
+const chatC = document.createElement('canvas'); chatC.width = 1024; chatC.height = 112;
+const chatTex = new THREE.CanvasTexture(chatC); chatTex.colorSpace = THREE.SRGBColorSpace;
+const chatPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.1),
+  new THREE.MeshBasicMaterial({ map: chatTex, transparent: true, depthTest: false, depthWrite: false }));
+chatPlane.position.set(0, -0.62, -1.5); chatPlane.renderOrder = 12; chatPlane.visible = false; camera.add(chatPlane);
+let chatUntil = 0;
+const chatLines = [];
+function addChat(name, text, hue) {
+  chatLines.push({ name, text, hue });
+  while (chatLines.length > 4) chatLines.shift();
+  const log = $('chatLog'); log.textContent = '';
+  for (const l of chatLines) {
+    const row = document.createElement('div'), b = document.createElement('b');
+    b.textContent = l.name + ': '; b.style.color = l.hue < 0 ? '#5ef2a0' : hsl(l.hue);
+    row.append(b, document.createTextNode(l.text)); log.append(row);
+  }
+  // VR line: newest message
+  const g = chatC.getContext('2d');
+  g.clearRect(0, 0, 1024, 112);
+  g.fillStyle = 'rgba(10,14,22,.85)'; g.beginPath(); g.roundRect(4, 4, 1016, 104, 30); g.fill();
+  g.font = 'bold 44px system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'left';
+  const who = name + ': '; g.fillStyle = hue < 0 ? '#5ef2a0' : hsl(hue); g.fillText(who, 32, 58);
+  const wx = 32 + g.measureText(who).width; g.fillStyle = '#f2f4f8'; g.font = '600 44px system-ui, sans-serif';
+  g.fillText(text, wx, 58, 1000 - wx);
+  chatTex.needsUpdate = true; chatPlane.visible = true; chatUntil = performance.now() + 5000;
+}
+function say(text) {
+  text = String(text).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60);
+  if (!text) return;
+  mySay = { m: text, t: Date.now() };
+  addChat('You', text, -1);
+  if (transport) transport.send(myState()); // send right away
+}
+
+// Voice chat (PeerJS rooms only): everyone with voice on is connected to everyone else with voice on.
+function attachCall(call) {
+  calls.set(call.peer, call);
+  call.on('stream', st => {
+    let a = audios.get(call.peer);
+    if (!a) { a = new Audio(); a.autoplay = true; audios.set(call.peer, a); }
+    a.srcObject = st; a.play().catch(() => {});
+  });
+  const done = () => {
+    if (calls.get(call.peer) === call) calls.delete(call.peer);
+    const a = audios.get(call.peer); if (a) { a.srcObject = null; audios.delete(call.peer); }
+  };
+  call.on('close', done); call.on('error', done);
+}
+function handleIncomingCall(call) {
+  if (!voiceOn || !localStream) { call.close(); return; }
+  call.answer(localStream); attachCall(call);
+}
+function voiceTick() { // keep the voice links matching who has voice on
+  if (!activePeer || !myPeerId) return;
+  for (const [id, call] of calls) { const o = others.get(id); if (!voiceOn || !o || !o.s.vo) call.close(); }
+  if (!voiceOn || !localStream) return;
+  for (const [id, o] of others) // the player with the smaller id places the call
+    if (o.s.vo && !calls.has(id) && myPeerId < id) attachCall(activePeer.call(id, localStream));
+}
+setInterval(voiceTick, 1000);
+async function toggleVoice() {
+  if (voiceOn) {
+    voiceOn = false;
+    for (const c of calls.values()) c.close();
+    if (localStream) for (const t of localStream.getTracks()) t.stop();
+    localStream = null;
+  } else {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      voiceOn = true;
+    } catch (e) { setNet('· microphone not available'); }
+  }
+  $('voiceBtn').textContent = voiceOn ? 'Voice chat: on' : 'Voice chat: off';
+  $('voiceBtn').setAttribute('aria-pressed', String(voiceOn));
+  voiceWrist.draw(); renderPlayers();
+  if (transport) transport.send(myState());
+}
+
+// ---------- UI ----------
+const nameIn = $('name');
+nameIn.value = myName;
+nameIn.addEventListener('input', () => {
+  myName = nameIn.value.trim().slice(0, 16) || 'Player';
+  try { localStorage.setItem('qm-name', myName); } catch (e) {}
+  renderPlayers();
+});
+if (window.claude && typeof window.claude.use === 'function') {
+  startRoom();
+} else {
+  $('codeRow').hidden = false;
+  voiceAvailable = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  $('voiceBtn').hidden = !voiceAvailable;
+  setNet('· pick a room code');
+  const go = () => { const c = cleanCode($('code').value); if (!c) return; $('code').value = c; location.hash = c; startPeer(c); };
+  $('join').addEventListener('click', go);
+  $('code').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  const fromHash = cleanCode(location.hash.slice(1));
+  if (fromHash) { $('code').value = fromHash; startPeer(fromHash); }
+}
+
+const keys = {}, pad = {};
+const typing = e => e.target && e.target.tagName === 'INPUT';
+addEventListener('keydown', e => { if (!typing(e)) keys[e.code] = true; });
+addEventListener('keyup', e => { keys[e.code] = false; });
+let runToggle = false, runHeld = false, stickIdle = 0, lStickWas = false; // running state
+$('runBtn').addEventListener('click', () => { runToggle = !runToggle; $('runBtn').setAttribute('aria-pressed', String(runToggle)); });
+document.querySelectorAll('#pad button[data-k]').forEach(b => {
+  const k = b.dataset.k;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); pad[k] = true; });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => pad[k] = false));
+});
+let drag = null;
+renderer.domElement.addEventListener('pointerdown', e => drag = { x: e.clientX, y: e.clientY });
+addEventListener('pointerup', () => drag = null);
+addEventListener('pointermove', e => {
+  if (!drag || renderer.xr.isPresenting) return;
+  turn(-(e.clientX - drag.x) * 0.005);
+  camera.rotation.x = Math.max(-1.2, Math.min(1.2, camera.rotation.x - (e.clientY - drag.y) * 0.005));
+  drag = { x: e.clientX, y: e.clientY };
+});
+renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, EYE, 0); camera.rotation.set(0, 0, 0); rig.position.y = 0; });
+// In VR, measure your real eye height once you're standing in the game and shift the world so your
+// eyes are at EYE, whatever your real height. Re-measured each time you enter VR.
+let heightCal = 0; // seconds of stable tracking before measuring
+renderer.xr.addEventListener('sessionstart', () => { heightCal = 0; rig.position.y = 0; });
+function calibrateHeight(dt) {
+  if (!renderer.xr.isPresenting || heightCal < 0) return;
+  if (camera.position.y > 0.8) heightCal += dt; // headset is tracking at standing/sitting height
+  if (heightCal > 0.6) { rig.position.y = EYE - camera.position.y; heightCal = -1; }
+}
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+$('mRace').addEventListener('click', () => setMode('race'));
+$('mCoop').addEventListener('click', () => setMode('coop'));
+$('limit').addEventListener('click', toggleLimit);
+$('contBtn').addEventListener('click', chooseContinue);
+$('exitBtn').addEventListener('click', chooseExit);
+$('againBtn').addEventListener('click', () => { $('bye').hidden = true; enterWait(); }); // join at the next maze
+for (const q of QUICK) { const b = document.createElement('button'); b.type = 'button'; b.textContent = q; b.addEventListener('click', () => say(q)); $('quickDom').append(b); }
+$('chatForm').addEventListener('submit', e => { e.preventDefault(); say($('chatIn').value); $('chatIn').value = ''; $('chatIn').blur(); });
+$('voiceBtn').addEventListener('click', toggleVoice);
+$('move').addEventListener('click', () => setMoveMode(moveMode === 'teleport' ? 'glide' : 'teleport'));
+setMoveMode(moveMode);
+
+build();
+renderPlayers();
+// Size buttons in the side panel (the last size you used is remembered)
+function sizeButtons(box, onPick) {
+  box.textContent = '';
+  for (const [n, label] of SIZES) {
+    const b = document.createElement('button'); b.dataset.n = n; b.textContent = label; b.title = `${n}×${n}`;
+    b.addEventListener('click', () => onPick(n)); box.append(b);
+  }
+}
+function updateSizeUI() {
+  for (const b of document.querySelectorAll('#panelSizes button')) b.setAttribute('aria-pressed', String(+b.dataset.n === baseSize));
+}
+const saveSize = n => { try { localStorage.setItem('qm-size', String(n)); } catch (e) {} };
+sizeButtons($('panelSizes'), n => {
+  if (phase !== 'play') return;
+  saveSize(n);
+  const label = SIZES.find(([v]) => v === n)[1];
+  enterRound(round + 1, newSeed(), 1, mode, `${label} maze: ${n}×${n}`, limitOn, 1, team().length > 0, n);
+});
+updateSizeUI();
+enterWait(); // look for a game in progress for a moment; start your own if there's none
+
+// ---------- Main loop ----------
+const clock = new THREE.Clock();
+let snapReady = true, mapTimer = 1, netTimer = 0;
+const moveLabel = () => moveMode === 'teleport' && renderer.xr.isPresenting ? 'TELEPORT' : isRunning() ? 'RUNNING' : 'WALKING';
+const hintC = document.createElement('canvas'); hintC.width = 512; hintC.height = 96;
+const hintTex = new THREE.CanvasTexture(hintC); hintTex.colorSpace = THREE.SRGBColorSpace;
+const hintPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.075),
+  new THREE.MeshBasicMaterial({ map: hintTex, transparent: true, depthTest: false, depthWrite: false }));
+hintPlane.position.set(0, -0.48, -1.5); hintPlane.renderOrder = 12; hintPlane.visible = false; camera.add(hintPlane);
+let hintUntil = 0, lastRunning = false;
+function flashMove(running) { // short note when you switch between walking and running
+  const txt = running ? 'Running' : 'Walking', g = hintC.getContext('2d');
+  g.clearRect(0, 0, 512, 96);
+  g.fillStyle = 'rgba(10,14,22,.85)'; g.beginPath(); g.roundRect(4, 4, 504, 88, 40); g.fill();
+  g.fillStyle = running ? '#ffc94d' : '#cfe3ff'; g.font = 'bold 48px system-ui, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 256, 50);
+  hintTex.needsUpdate = true; hintUntil = performance.now() + 1200;
+  if (renderer.xr.isPresenting) { hintPlane.visible = true; return; } // VR: in your view
+  const el = $('moveHint'); el.textContent = txt; el.className = running ? 'on run' : 'on'; // screen: on-page label
+}
+const isRunning = () => moveMode !== 'teleport' || !renderer.xr.isPresenting ? (runHeld || runToggle || keys.ShiftLeft || keys.ShiftRight) : false;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  let fwd = 0, str = 0, yaw = 0;
+  if (keys.KeyW || keys.ArrowUp || pad.up) fwd += 1;
+  if (keys.KeyS || keys.ArrowDown || pad.down) fwd -= 1;
+  if (keys.KeyA) str -= 1;
+  if (keys.KeyD) str += 1;
+  if (keys.ArrowLeft || keys.KeyQ || pad.left) yaw += 1;
+  if (keys.ArrowRight || keys.KeyE || pad.right) yaw -= 1;
+
+  const session = renderer.xr.getSession();
+  if (session) for (const src of session.inputSources) {
+    const gp = src.gamepad; if (!gp || gp.axes.length < 4) continue;
+    const ax = gp.axes[2], ay = gp.axes[3];
+    if (src.handedness === 'left') {
+      const grip = gp.buttons[1]?.pressed, click = gp.buttons[3]?.pressed;
+      runHeld = !!grip;
+      if (click && !lStickWas) runToggle = !runToggle; // click the stick to start / stop running
+      lStickWas = !!click;
+      if (Math.hypot(ax, ay) < 0.15) { stickIdle += dt; if (stickIdle > 0.4) runToggle = false; } else stickIdle = 0; // stopping ends a run
+      if (moveMode === 'teleport') {
+        const lc = pointers.find(pt => pt.hand === 'left');
+        if (ay < -0.6 && lc && !transitioning) { tpAiming = true; tpTarget = aimArc(lc.ctrl); }
+        else if (tpAiming && Math.hypot(ax, ay) < 0.3) { if (tpTarget) teleportTo(tpTarget.x, tpTarget.z); endAim(); }
+        else if (tpAiming && transitioning) endAim();
+      } else if (Math.hypot(ax, ay) > 0.15) { str += ax; fwd -= ay; }
+    } else if (src.handedness === 'right') {
+      if (Math.abs(ax) > 0.7) { if (snapReady) { turn(-Math.sign(ax) * Math.PI / 6); snapReady = false; } }
+      else if (Math.abs(ax) < 0.3) snapReady = true;
+    }
+  }
+
+  if (yaw) turn(yaw * 1.8 * dt);
+  if ((fwd || str) && !transitioning) { // no moving during the countdown
+    headPos(); camera.getWorldDirection(f); f.y = 0; f.normalize();
+    let mx = f.x * fwd - f.z * str, mz = f.z * fwd + f.x * str;
+    const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
+    const v = isRunning() ? RUN_SPEED : SPEED;
+    move(mx * v * dt, mz * v * dt);
+  }
+
+
+  // other players: smooth toward their latest position
+  const k = 1 - Math.exp(-10 * dt);
+  for (const o of others.values()) {
+    const same = o.s.round === round && o.s.ready && !transitioning;
+    o.av.visible = same;
+    if (!same) { o.av.position.set(o.s.x, 0, o.s.z); continue; }
+    o.av.position.x += (o.s.x - o.av.position.x) * k;
+    o.av.position.z += (o.s.z - o.av.position.z) * k;
+    let d = o.s.yaw - o.av.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+    o.av.rotation.y += d * k;
+    if (o.av.userData.bubble.visible && performance.now() > o.av.userData.bubbleUntil) o.av.userData.bubble.visible = false;
+    const cr = o.av.userData.carried;
+    cr.visible = false;
+    const ck = o.av.userData.carriedKey; ck.visible = o.s.shard >= 0; // held still in the mouth
+    if (cr.visible) cr.rotation.y += dt * 2;
+  }
+
+  {
+    const p = headPos(), c = Math.floor(p.x / S), r = Math.floor(p.z / S);
+    if (r >= 0 && c >= 0 && r < size && c < size) seen[r][c] = true;
+  }
+  // Exit door: it only moves when pushed. Bodies (yours and other players') and your VR hands push
+  // the leaf outward just enough to clear them. Co-op: locked (red lamp) until every shard is found.
+  if (doorPivot) {
+    const p = headPos(), d = doorInfo, live = running && !transitioning;
+    // co-op: locked until every shard is found; race: locked for you until you hold a key
+    doorLocked = !live || (mode === 'coop' ? !allFound : myShard < 0);
+    doorLamp.material.color.set((mode === 'coop' ? allFound : myShard >= 0) ? 0x40ff70 : 0xff4040);
+    const LEAF_T = 0.03, MAX = 1.75; // half leaf thickness, ~100 deg
+    const hasKey = st => mode !== 'race' || st >= 0; // race: only key holders can push it open
+    const pushers = hasKey(myShard) ? [[p.x, p.z, R]] : [];
+    for (const o of readyTeam()) if (hasKey(o.s.shard)) pushers.push([o.s.x, o.s.z, R]);
+    if (renderer.xr.isPresenting && hasKey(myShard)) for (const pt of pointers) if (pt.hand) {
+      _o.setFromMatrixPosition(pt.ctrl.matrixWorld);
+      if (_o.y < DOOR_H) pushers.push([_o.x, _o.z, 0.06]); // hands push too
+    }
+    let anyoneNear = false;
+    if (!doorLocked) for (const [x, z, r] of pushers) {
+      const [lx, lz] = d.toLocal(x, z);
+      if (Math.hypot(lx, lz) < 2.6) anyoneNear = true;
+      const vx = lx + DOOR_W / 2, vz = lz, dist = Math.hypot(vx, vz); // from the hinge
+      if (dist > DOOR_W + r || dist < 1e-3) continue;
+      const phi = Math.atan2(vz, vx); // where this body sits, from the closed leaf (0) toward outside
+      if (phi < -0.6 || phi > 1.9) continue; // not in the door's swing path
+      const need = phi + Math.asin(Math.min(1, (r + LEAF_T) / dist));
+      if (need > doorOpen - 0.02) { doorSwing = true; doorOpen = Math.max(doorOpen, Math.min(MAX, need)); } // a touch
+    }
+    if (doorSwing && !doorLocked) doorOpen = Math.min(MAX, doorOpen + dt * 3); // swings all the way open
+    // one player's touch opens it for everyone: follow the widest angle any teammate's game reports
+    if (live && (mode === 'race' || !doorLocked)) for (const o of readyTeam()) if (o.s.door > doorOpen) doorOpen = o.s.door;
+    // nobody gets shut in: the door never closes while anyone is standing on the landing
+    const onLanding = [[p.x, p.z], ...readyTeam().map(o => [o.s.x, o.s.z])].some(([x, z]) => {
+      const [lx, lz] = d.toLocal(x, z); return lz > -0.1 && Math.abs(lx) < d.clear / 2 + 0.1;
+    });
+    if (onLanding) doorSwing = doorSwing || doorOpen > 0.3;
+    else if (doorLocked) { doorSwing = false; doorOpen = Math.max(0, doorOpen - dt * 1.5); } // shut when a round ends
+    else if (!anyoneNear) { doorSwing = false; doorOpen = Math.max(0, doorOpen - dt * 0.5); } // slowly closes on its own
+    doorPivot.rotation.y = -doorOpen; // outward
+    const [plx, plz] = d.toLocal(p.x, p.z);
+    const through = live && plz > 0.5 && Math.abs(plx) < d.clear / 2 && (mode !== 'race' || myShard >= 0);
+    if (mode === 'race') { if (through) reachGem(); }
+    else if (through !== atExit) { atExit = through; renderPlayers(); }
+  } else atExit = false;
+  // co-op shards: bob, hide once carried, pick up by walking into one
+  if (shards.length) {
+    const p = headPos(), count = shardCount();
+    shards.forEach((m, i) => {
+      m.visible = i < count && !heldBy(i);
+      m.rotation.y += dt * 1.5;
+      m.position.y = 0.55 + Math.sin(clock.elapsedTime * 2 + m.userData.phase) * 0.06;
+      if (m.visible && myShard < 0 && running && !transitioning &&
+          Math.hypot(p.x - m.position.x, p.z - m.position.z) < 1.0) pickShard(i);
+    });
+  }
+
+  netTimer += dt;
+  if (netTimer > 0.1) { netTimer = 0; if (transport) transport.send(myState()); checkSync(); }
+  mapTimer += dt;
+  if (mapTimer > 0.1) { mapTimer = 0; drawMap(); }
+
+  if (chatPlane.visible && performance.now() > chatUntil) chatPlane.visible = false;
+  { const r = isRunning(); if (r !== lastRunning && !(moveMode === 'teleport' && renderer.xr.isPresenting)) { lastRunning = r; flashMove(r); } }
+  if (performance.now() > hintUntil) { if (hintPlane.visible) hintPlane.visible = false; $('moveHint').classList.remove('on'); }
+  calibrateHeight(dt);
+  updateWrist(dt);
+  updatePointers();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
