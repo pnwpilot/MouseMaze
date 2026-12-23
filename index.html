@@ -21,6 +21,13 @@ h1{font-size:18px;margin:0 0 4px}
 #resultMap[hidden]{display:none}
 #waitMsg{position:fixed;left:50%;top:30%;transform:translateX(-50%);padding:10px 18px;border-radius:14px;background:rgba(10,14,22,.88);color:#ffd46b;font-weight:700;font-size:18px;z-index:6;text-align:center;max-width:90%}
 #waitMsg[hidden]{display:none}
+#lobby{position:fixed;left:50%;top:22%;transform:translateX(-50%);z-index:6;pointer-events:auto;width:min(360px,90vw)}
+#lobby[hidden]{display:none}
+.lobbyCard{background:rgba(18,12,8,.92);border:1px solid rgba(255,220,170,.25);border-radius:16px;padding:18px 20px;text-align:center}
+.lobbyCard h2{margin:0 0 6px;color:#ffd46b;font-size:24px}
+.lobbyCard p{margin:6px 0;color:#f3e6d6}.lobbyCard .set{color:#ffd46b;font-weight:700}
+#startBtn{margin-top:10px;width:100%;min-height:54px;border:0;border-radius:12px;background:#5ef2a0;color:#04210f;font-size:20px;font-weight:800}
+#startBtn[hidden]{display:none}
 #choice{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:6;text-align:center;pointer-events:auto}
 #choice[hidden],#bye[hidden]{display:none}
 #choice p{margin:0 0 6px;font-weight:800;color:#fff;text-shadow:0 2px 10px #000}
@@ -77,6 +84,7 @@ canvas{touch-action:none;display:block}
 <div id="moveHint" aria-live="polite"></div>
 <div id="resultMap" hidden></div>
 <div id="waitMsg" hidden></div>
+<div id="lobby" hidden><div class="lobbyCard"><h2>Mouse Maze</h2><p id="lobbyText"></p><p id="lobbySettings" class="set"></p><button id="startBtn" hidden>START</button></div></div>
 <div id="choice" hidden><p>Continue or Exit?</p><div><button id="contBtn">Continue</button><button id="exitBtn">Exit</button></div></div>
 <div id="bye" hidden><div class="byeCard"><h2>Thanks for playing!</h2><p id="byeStats"></p><button id="againBtn">Play again</button></div></div>
 <div id="pad">
@@ -358,7 +366,11 @@ let limitOn = false, warned = 0, failRound = -1, tries = 1;
 let scatter = false, layout = null;
 // Talking: quick messages / chat (everywhere) and voice chat (PeerJS rooms on your own site)
 // phase: 'play' (in a maze / its countdown), 'choice' (Continue or Exit?), 'out' (exited), 'wait' (waiting to join)
-let phase = 'wait', myChoice = 'pending', waitSince = performance.now();
+let phase = 'lobby', myChoice = 'pending', waitSince = performance.now();
+// Lobby: nothing starts until the host presses START. Host = the room's creator on your own site, otherwise
+// whoever has been here longest (earliest joinT); alone, you're the host.
+const myJoinT = Date.now() + Math.random();
+let hostPeerId = '';
 let mySay = null, voiceOn = false, voiceAvailable = false, localStream = null, activePeer = null, myPeerId = '';
 const calls = new Map(), audios = new Map(); // co-op time limit
 
@@ -383,7 +395,8 @@ function clean(s) {
     tag: num(s.tag) ? s.tag : 1, atExit: s.atExit === true, limit: s.limit === true, door: num(s.door) ? Math.max(0, Math.min(1.75, s.door)) : 0, fail: Number.isInteger(s.fail) ? s.fail : -1, tries: [1, 2, 3].includes(s.tries) ? s.tries : 1, scatter: s.scatter === true, base: SIZES.some(([n]) => n === s.base) ? s.base : 9,
     say: s.say && typeof s.say.m === 'string' && typeof s.say.t === 'number' ? { m: s.say.m.slice(0, 60), t: s.say.t } : null,
     vo: s.vo === true,
-    phase: ['play', 'choice', 'out', 'wait'].includes(s.phase) ? s.phase : 'play',
+    phase: ['play', 'choice', 'out', 'wait', 'lobby'].includes(s.phase) ? s.phase : 'play',
+    joinT: num(s.joinT) ? s.joinT : 1e15,
     choice: ['pending', 'go', 'out'].includes(s.choice) ? s.choice : 'pending',
     seen: typeof s.seen === 'string' && /^[0-9a-f]{0,128}$/.test(s.seen) ? s.seen : '',
     hue: num(s.hue) ? ((s.hue % 1) + 1) % 1 : 0, name: String(s.name ?? 'Player').slice(0, 16) || 'Player',
@@ -538,7 +551,7 @@ function exploredText() {
 function enterRound(r, s, lv, md, msg, lim = limitOn, tr = 1, sc = team().length > 0, bs = baseSize) {
   timers.forEach(clearTimeout); timers = [];
   if (running) { running = false; endTime = performance.now(); }
-  round = r; seed = s; level = lv; mode = md; limitOn = lim; tries = tr; scatter = sc; baseSize = bs;
+  round = r; seed = s; level = lv; mode = md; limitOn = lim; tries = tr; scatter = sc; baseSize = bs; hideLobby();
   updateSizeUI();
   myShard = -1; atExit = false; allFound = false; warned = 0; transitioning = true;
   updateModeUI(); renderPlayers();
@@ -591,10 +604,68 @@ function checkWait() {
     return;
   }
   if (players.length) { showWait('A maze is in progress. You\'ll join the next one.'); return; }
-  if (performance.now() - waitSince > 2500) { // nobody else here: start your own game
-    hideWait(); hideBanner();
-    enterRound(round + 1, newSeed(), Math.max(1, level), mode, null, limitOn, 1, false, baseSize); // carry on from your level
+  if (performance.now() - waitSince > 1500) enterLobby(); // nobody is playing: wait in the lobby for START
+}
+
+// ---------- Lobby ----------
+function amHost() {
+  if (activePeer && hostPeerId) return myPeerId === hostPeerId;
+  for (const o of others.values()) if (o.s.phase !== 'out' && o.s.joinT < myJoinT) return false;
+  return true;
+}
+function hostState() { // the host's shared state (null if that's you)
+  let best = null;
+  for (const [id, o] of others) {
+    if (o.s.phase === 'out') continue;
+    if (activePeer && hostPeerId ? id === hostPeerId : (!best || o.s.joinT < best.s.joinT)) best = o;
   }
+  return best && (activePeer && hostPeerId ? true : best.s.joinT < myJoinT) ? best.s : null;
+}
+let lobbyShownFor = '';
+function enterLobby() {
+  timers.forEach(clearTimeout); timers = [];
+  phase = 'lobby'; myChoice = 'pending'; running = false; transitioning = true; pendingCountdown = null;
+  hideChoice(); hideResult(); hideWait(); lobbyShownFor = '';
+  if (transport) transport.send(myState());
+}
+function updateLobbyUI() {
+  const host = amHost(), hs = host ? null : hostState();
+  if (hs) { // guests see the host's chosen settings
+    if (hs.mode !== mode) { mode = hs.mode; updateModeUI(); }
+    if (hs.base !== baseSize) { baseSize = hs.base; updateSizeUI(); }
+    if (hs.limit !== limitOn) { limitOn = hs.limit; updateModeUI(); }
+  }
+  const key = (host ? 'H' : 'G' + (hs ? hs.name : '')) + mode + baseSize + limitOn + renderer.xr.isPresenting;
+  if (key === lobbyShownFor) return;
+  lobbyShownFor = key;
+  const sizeName = (SIZES.find(([v]) => v === baseSize) || [0, ''])[1];
+  const settings = `${mode === 'coop' ? 'Co-op' : 'Race'} · ${sizeName} ${baseSize}×${baseSize}${mode === 'coop' && limitOn ? ' · time limit' : ''}`;
+  $('lobby').hidden = false;
+  $('lobbyText').textContent = host ? `You're the host. Choose a mode and size, then press START.` : `Waiting for ${hs ? hs.name : 'the host'} to press START…`;
+  $('lobbySettings').textContent = settings;
+  $('startBtn').hidden = !host;
+  startButton.mesh.visible = host && renderer.xr.isPresenting;
+  if (renderer.xr.isPresenting) showBanner(host ? `Press START when everyone's here\n${settings}` : `Waiting for the host to start\n${settings}`);
+}
+function hideLobby() { $('lobby').hidden = true; startButton.mesh.visible = false; lobbyShownFor = ''; }
+function startGame() { // host only
+  if (phase !== 'lobby' || !amHost()) return;
+  hideLobby(); hideBanner();
+  let r = round; for (const o of others.values()) r = Math.max(r, o.s.round);
+  const inLobby = [...others.values()].filter(o => o.s.phase === 'lobby').length;
+  enterRound(r + 1, newSeed(), 1, mode, null, limitOn, 1, inLobby > 0, baseSize);
+}
+function checkLobby() {
+  const players = [...others.values()].filter(o => (o.s.phase === 'play' || o.s.phase === 'choice') && o.s.round >= 1);
+  const starting = players.filter(o => o.s.phase === 'play' && !o.s.ready); // the host just pressed START
+  if (starting.length) {
+    const best = starting.reduce((a, o) => !a || o.s.round > a.s.round || (o.s.round === a.s.round && o.s.seed < a.s.seed) ? o : a, null).s;
+    hideLobby(); hideBanner();
+    enterRound(best.round, best.seed, best.level, best.mode, null, best.limit, best.tries, best.scatter, best.base);
+    return;
+  }
+  if (players.length) { hideLobby(); enterWait(); return; } // a game is already under way: join at the next break
+  updateLobbyUI();
 }
 
 // ---- "Continue or Exit?" at the end of each maze
@@ -643,6 +714,7 @@ function chooseExit() {
 function checkSync() {
   if (phase === 'out') return; // exited: not taking part
   if (phase === 'wait') { checkWait(); return; }
+  if (phase === 'lobby') { checkLobby(); return; }
   if (phase === 'choice') { // deciding: follow a tie-break between two simultaneous winners, then wait for everyone
     for (const o of others.values()) if (o.s.phase === 'choice' && o.s.round === round && o.s.seed < seed) {
       seed = o.s.seed; level = o.s.level; scatter = o.s.scatter; baseSize = o.s.base;
@@ -721,10 +793,12 @@ function pickShard(i) {
 }
 
 function setMode(md) {
+  if (phase === 'lobby') { if (amHost()) { mode = md; updateModeUI(); lobbyShownFor = ''; if (transport) transport.send(myState()); } return; }
   if (md === mode || phase !== 'play') return;
   enterRound(round + 1, newSeed(), level, md, md === 'coop' ? 'Co-op: find the cheese, one piece each!' : 'Race: grab some cheese, then be first through the door!');
 }
 function toggleLimit() {
+  if (phase === 'lobby') { if (amHost()) { limitOn = !limitOn; updateModeUI(); lobbyShownFor = ''; if (transport) transport.send(myState()); } return; }
   if (phase !== 'play') return;
   enterRound(round + 1, newSeed(), level, 'coop', limitOn ? 'Time limit off' : 'Time limit on!', !limitOn);
 }
@@ -813,6 +887,8 @@ const promptButtons = [
   makeWristButton(-0.62, '#ff6b6b', () => 'Exit: right trigger', () => chooseExit(), 0.15, 0.27, camera, 0.07),
 ];
 for (const b of promptButtons) { b.mesh.position.z = -1.5; b.mesh.visible = false; }
+const startButton = makeWristButton(-0.42, '#5ef2a0', () => 'START: left trigger', () => startGame(), 0, 0.36, camera, 0.08);
+startButton.mesh.position.z = -1.5; startButton.mesh.visible = false;
 function setMoveMode(m) {
   moveMode = m;
   try { localStorage.setItem('qm-move', m); } catch (e) {}
@@ -834,6 +910,7 @@ for (let i = 0; i < 2; i++) {
   ctrl.addEventListener('select', () => {
     // "Continue or Exit?": left trigger (or left pinch) continues, right trigger exits; no aiming needed.
     // Presses in the first moment are ignored, in case a trigger was still held when the maze ended.
+    if (phase === 'lobby' && pt.hand === 'left' && amHost()) { startGame(); return; } // host: left trigger = START
     if (awaitingChoice && performance.now() - choiceShownAt > 700) {
       if (pt.hand === 'left') { chooseContinue(); return; }
       if (pt.hand === 'right') { chooseExit(); return; }
@@ -881,7 +958,7 @@ function updatePointers() {
     pt.target = null; pt.beam.visible = false;
     if (!renderer.xr.isPresenting || !pt.hand || pt.hand === 'left') continue;
     const targets = [...(wristMap.parent && wristShow ? wristButtons.filter(b => b.mesh.visible) : []),
-      ...(awaitingChoice ? promptButtons : [])];
+      ...(awaitingChoice ? promptButtons : []), ...(startButton.mesh.visible ? [startButton] : [])];
     if (!targets.length) continue;
     rotM.identity().extractRotation(pt.ctrl.matrixWorld);
     ray.ray.origin.setFromMatrixPosition(pt.ctrl.matrixWorld);
@@ -894,7 +971,7 @@ function updatePointers() {
       pt.beam.visible = true; pt.beam.scale.z = hits[0].distance;
     }
   }
-  for (const b of [...wristButtons, ...promptButtons]) { const h = hovered.has(b); if (h !== b.hover) { b.hover = h; b.draw(); } }
+  for (const b of [...wristButtons, ...promptButtons, startButton]) { const h = hovered.has(b); if (h !== b.hover) { b.hover = h; b.draw(); } }
 }
 
 // Teleport: push the left stick forward to aim an arc from the left controller, let go to jump
@@ -1441,7 +1518,7 @@ function myState() {
   const p = headPos(); camera.getWorldDirection(f);
   return {
     x: +p.x.toFixed(2), z: +p.z.toFixed(2), yaw: +Math.atan2(-f.x, -f.z).toFixed(2),
-    round, level, seed, mode, ready: !transitioning, shard: myShard, tag: myTag, atExit, limit: limitOn, door: +doorOpen.toFixed(2), fail: failRound, tries, scatter, base: baseSize, say: mySay, vo: voiceOn, phase, choice: myChoice,
+    round, level, seed, mode, ready: !transitioning, shard: myShard, tag: myTag, atExit, limit: limitOn, door: +doorOpen.toFixed(2), fail: failRound, tries, scatter, base: baseSize, say: mySay, vo: voiceOn, phase, choice: myChoice, joinT: myJoinT,
     seen: !transitioning ? encSeen() : '', // explored squares, shared in race and co-op
     hue: myHue, name: myName, wins, champ,
   };
@@ -1475,6 +1552,7 @@ async function startPeer(code) {
   try { if (!window.Peer) await loadScript('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'); }
   catch (e) { setNet('· could not load networking'); return; }
   const hostId = 'questmaze-v1-' + code;
+  hostPeerId = hostId;
   const host = new window.Peer(hostId);
   peerObj = host;
   const conns = new Set(), states = new Map();
@@ -1656,6 +1734,7 @@ $('mRace').addEventListener('click', () => setMode('race'));
 $('mCoop').addEventListener('click', () => setMode('coop'));
 $('limit').addEventListener('click', toggleLimit);
 $('contBtn').addEventListener('click', chooseContinue);
+$('startBtn').addEventListener('click', startGame);
 $('exitBtn').addEventListener('click', chooseExit);
 $('againBtn').addEventListener('click', () => { $('bye').hidden = true; enterWait(); }); // join at the next maze
 for (const q of QUICK) { const b = document.createElement('button'); b.type = 'button'; b.textContent = q; b.addEventListener('click', () => say(q)); $('quickDom').append(b); }
@@ -1679,13 +1758,14 @@ function updateSizeUI() {
 }
 const saveSize = n => { try { localStorage.setItem('qm-size', String(n)); } catch (e) {} };
 sizeButtons($('panelSizes'), n => {
+  if (phase === 'lobby') { if (amHost()) { baseSize = n; saveSize(n); updateSizeUI(); lobbyShownFor = ''; if (transport) transport.send(myState()); } return; }
   if (phase !== 'play') return;
   saveSize(n);
   const label = SIZES.find(([v]) => v === n)[1];
   enterRound(round + 1, newSeed(), 1, mode, `${label} maze: ${n}×${n}`, limitOn, 1, team().length > 0, n);
 });
 updateSizeUI();
-enterWait(); // look for a game in progress for a moment; start your own if there's none
+enterLobby(); // wait for the host to press START (or join a game already under way)
 
 // ---------- Main loop ----------
 const clock = new THREE.Clock();
