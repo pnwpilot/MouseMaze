@@ -72,7 +72,7 @@ canvas{touch-action:none;display:block}
 <body>
 <div id="hud">
   <div class="card">
-    <h1>Quest maze</h1>
+    <h1>Quest maze <small style="font-size:11px;color:#9fb6e0;font-weight:400">v2 · lobby</small></h1>
     You're a mouse in a burrow! Race: grab a piece of cheese, then be first through the exit door. Co-op: each mouse grabs a piece of cheese, then push the door open and all go through.<br>
     <b>Quest 3:</b> left stick moves (or aims a teleport), hold left grip or click the stick to run, right stick snap-turns. Turn your left wrist toward you (like checking a watch) for the map, Glide/Teleport and Exit VR.<br>
     <b>Computer:</b> WASD or arrows, hold Shift to run, drag to look.<br>
@@ -910,7 +910,8 @@ for (let i = 0; i < 2; i++) {
   ctrl.addEventListener('select', () => {
     // "Continue or Exit?": left trigger (or left pinch) continues, right trigger exits; no aiming needed.
     // Presses in the first moment are ignored, in case a trigger was still held when the maze ended.
-    if (phase === 'lobby' && pt.hand === 'left' && amHost()) { startGame(); return; } // host: left trigger = START
+    // host: left trigger = START, but not the press that opened VR (ignore the first 1.5 s in VR)
+    if (phase === 'lobby') { if (pt.hand === 'left' && amHost() && performance.now() - xrStartAt > 1500) startGame(); return; }
     if (awaitingChoice && performance.now() - choiceShownAt > 700) {
       if (pt.hand === 'left') { chooseContinue(); return; }
       if (pt.hand === 'right') { chooseExit(); return; }
@@ -1719,7 +1720,8 @@ renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, EYE, 0
 // In VR, measure your real eye height once you're standing in the game and shift the world so your
 // eyes are at EYE, whatever your real height. Re-measured each time you enter VR.
 let heightCal = 0; // seconds of stable tracking before measuring
-renderer.xr.addEventListener('sessionstart', () => { heightCal = 0; rig.position.y = 0; });
+let xrStartAt = 0;
+renderer.xr.addEventListener('sessionstart', () => { heightCal = 0; rig.position.y = 0; xrStartAt = performance.now(); });
 function calibrateHeight(dt) {
   if (!renderer.xr.isPresenting || heightCal < 0) return;
   if (camera.position.y > 0.8) heightCal += dt; // headset is tracking at standing/sitting height
