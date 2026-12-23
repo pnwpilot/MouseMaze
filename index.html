@@ -647,7 +647,24 @@ function updateLobbyUI() {
   startButton.mesh.visible = host && renderer.xr.isPresenting;
   if (renderer.xr.isPresenting) showBanner(host ? `Press START when everyone's here\n${settings}` : `Waiting for the host to start\n${settings}`);
 }
-function hideLobby() { $('lobby').hidden = true; startButton.mesh.visible = false; lobbyShownFor = ''; }
+function hideLobby() { $('lobby').hidden = true; startButton.mesh.visible = false; lobbyShownFor = ''; if (myFigure) myFigure.visible = false; }
+// Your own mouse, shown as a small turning figure in front of you while you wait in the lobby
+let myFigure = null, myFigureName = '';
+function showMyFigure(dt) {
+  if (!myFigure) {
+    const av = makeAvatar(myHue); scene.remove(av);
+    myFigure = new THREE.Group(); myFigure.add(av);
+    av.position.set(0, 0, -0.9);            // the mouse's centre sits over the turntable
+    av.scale.setScalar(1);
+    myFigure.scale.setScalar(0.17);
+    myFigure.position.set(0.48, -0.42, -1.45);
+    camera.add(myFigure);
+    myFigure.userData.av = av;
+  }
+  if (myFigureName !== myName) { myFigureName = myName; setTag(myFigure.userData.av, myName + ' (you)'); }
+  myFigure.visible = true;
+  myFigure.rotation.y += dt * 0.6;
+}
 function startGame() { // host only
   if (phase !== 'lobby' || !amHost()) return;
   hideLobby(); hideBanner();
@@ -1915,6 +1932,7 @@ renderer.setAnimationLoop(() => {
   if (chatPlane.visible && performance.now() > chatUntil) chatPlane.visible = false;
   { const r = isRunning(); if (r !== lastRunning && !(moveMode === 'teleport' && renderer.xr.isPresenting)) { lastRunning = r; flashMove(r); } }
   if (performance.now() > hintUntil) { if (hintPlane.visible) hintPlane.visible = false; $('moveHint').classList.remove('on'); }
+  if (phase === 'lobby') showMyFigure(dt); else if (myFigure && myFigure.visible) myFigure.visible = false;
   calibrateHeight(dt);
   updateWrist(dt);
   updatePointers();
