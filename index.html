@@ -1919,8 +1919,13 @@ renderer.setAnimationLoop(() => {
     o.av.visible = same;
     const u = o.av.userData;
     if (!same) { u.tx = o.s.x; u.tz = o.s.z; u.tyaw = o.s.yaw || 0; o.av.position.set(o.s.x, 0, o.s.z); continue; }
+    const ox = u.tx, oz = u.tz;
     u.tx += (o.s.x - u.tx) * k; u.tz += (o.s.z - u.tz) * k;
-    let d = o.s.yaw - u.tyaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.tyaw += d * k;
+    // face the way it's moving; when it stops, it stays facing that way
+    const mdx = u.tx - ox, mdz = u.tz - oz;
+    if (Math.hypot(mdx, mdz) > 0.25 * dt) {
+      let d = Math.atan2(-mdx, -mdz) - u.tyaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.tyaw += d * Math.min(1, 8 * dt);
+    }
     // keep the whole mouse inside the tunnel (it's drawn there, its player may be hugging a wall)
     const f = fitMouse(u.fit, u.tx, u.tz, u.tyaw);
     o.av.position.set(f[1], 0, f[2]);
