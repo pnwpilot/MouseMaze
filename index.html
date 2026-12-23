@@ -599,8 +599,9 @@ function checkWait() {
 
 // ---- "Continue or Exit?" at the end of each maze
 let awaitingChoice = false, pendingCountdown = null;
+let choiceShownAt = 0;
 function showChoice() {
-  awaitingChoice = true;
+  awaitingChoice = true; choiceShownAt = performance.now();
   for (const b of promptButtons) b.mesh.visible = true;
   chatPlane.position.y = 0.45; // keep messages clear of the buttons
   $('choice').hidden = false;
@@ -808,8 +809,8 @@ const wristButtons = [
 const voiceWrist = makeWristButton(top + 0.107, '#5ef2a0', () => voiceOn ? 'Voice: on' : 'Voice: off', () => toggleVoice());
 voiceWrist.mesh.visible = false; wristButtons.push(voiceWrist);
 const promptButtons = [
-  makeWristButton(-0.62, '#5ef2a0', () => 'Continue', () => chooseContinue(), -0.12, 0.21, camera, 0.07),
-  makeWristButton(-0.62, '#ff6b6b', () => 'Exit', () => chooseExit(), 0.12, 0.21, camera, 0.07),
+  makeWristButton(-0.62, '#5ef2a0', () => 'Continue: left trigger', () => chooseContinue(), -0.15, 0.27, camera, 0.07),
+  makeWristButton(-0.62, '#ff6b6b', () => 'Exit: right trigger', () => chooseExit(), 0.15, 0.27, camera, 0.07),
 ];
 for (const b of promptButtons) { b.mesh.position.z = -1.5; b.mesh.visible = false; }
 function setMoveMode(m) {
@@ -830,7 +831,15 @@ for (let i = 0; i < 2; i++) {
   const pt = { ctrl, beam, hand: '', target: null };
   ctrl.addEventListener('connected', e => { pt.hand = e.data.handedness; });
   ctrl.addEventListener('disconnected', () => { pt.hand = ''; beam.visible = false; });
-  ctrl.addEventListener('select', () => { if (pt.target) pt.target.action(); });
+  ctrl.addEventListener('select', () => {
+    // "Continue or Exit?": left trigger (or left pinch) continues, right trigger exits; no aiming needed.
+    // Presses in the first moment are ignored, in case a trigger was still held when the maze ended.
+    if (awaitingChoice && performance.now() - choiceShownAt > 700) {
+      if (pt.hand === 'left') { chooseContinue(); return; }
+      if (pt.hand === 'right') { chooseExit(); return; }
+    }
+    if (pt.target) pt.target.action();
+  });
   pointers.push(pt);
 }
 // Watch gesture: the panel shows when the side of your left wrist faces your eyes, close to your face
