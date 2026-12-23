@@ -110,7 +110,10 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 // Scale: you are a mouse in a burrow. Everything is sized around a mouse whose eyes are at EYE (your view
 // is calibrated to that height in VR). Tunnels: 2.8 grid with thick 0.6 earth walls = 2.2 clear, walls well
 // above eye level (WALL_H) with a rounded dirt ceiling arching high overhead (H), so there's headroom.
-const S = 2.8, H = 3.6, WALL_H = 2.4, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 1.51; // walk / run per second
+const S = 2.8, T = 0.6, R = 0.45, SPEED = 2.4, RUN_SPEED = 4.2, EYE = 1.51; // walk / run per second
+// Tunnels have an oval cross-section: half-width TA, half-height TB, centred TYC above the floor, so the walls
+// curve up into the ceiling (top at H) and down into a narrow strip of flat floor.
+const TA = 1.15, TB = 1.75, TYC = 1.35, H = TYC + TB, WALL_H = H;
 const $ = id => document.getElementById(id);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -1081,7 +1084,7 @@ let cheeseGeo = null;
 function freeObject(o) {
   if (o.geometry && o.geometry !== cheeseGeo) o.geometry.dispose();
   for (const m of [].concat(o.material || [])) {
-    if (m === cheeseMat || m === rindMat) continue;
+    if (m === cheeseMat || m === rindMat || m === tunnelMat) continue;
     if (m.map && m.map !== floorTex && m.map !== earthTex) m.map.dispose();
     m.dispose();
   }
@@ -1141,6 +1144,92 @@ function sectionCss(x, z, light) {
   return `hsl(${Math.round(h * 360)} ${Math.round(sa * 100 + (light ? 15 : 0))}% ${Math.round((l + (light ? 0.18 : 0)) * 100)}%)`;
 }
 
+// ---------- Curved tunnels ----------
+// Every cell gets a rounded chamber (an ellipsoid) and every open passage a tube (an elliptic cylinder) joining
+// two chambers. We see their inside surfaces. Where pieces overlap, a shader hides the bits of surface that
+// lie inside another piece, so tunnels flow smoothly into chambers instead of showing inner membranes.
+const tunnelUniforms = { uCells: { value: null }, uN: { value: 1 }, uS: { value: S }, uA: { value: TA }, uB: { value: TB },
+  uYC: { value: TYC }, uExit: { value: new THREE.Vector4(-99, -99, 0, 0) } };
+const tunnelTex = (() => { const t = earthTex.clone(); t.needsUpdate = true; t.repeat.set(5, 2); return t; })();
+let tunnelMat = null;
+function makeTunnelMaterial() {
+  const m = new THREE.MeshStandardMaterial({ map: tunnelTex, roughness: 1, side: THREE.BackSide });
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, tunnelUniforms);
+    sh.vertexShader = 'varying vec3 vTW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 tw = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        tw = instanceMatrix * tw;
+      #endif
+      vTW = (modelMatrix * tw).xyz;`);
+    sh.fragmentShader = `varying vec3 vTW;
+      uniform sampler2D uCells; uniform float uN, uS, uA, uB, uYC; uniform vec4 uExit;
+      float bitAtCell(float r, float c, int ch) {
+        if (r < 0. || c < 0. || r >= uN || c >= uN) return 0.;
+        vec4 t = texture2D(uCells, (vec2(c, r) + 0.5) / uN);
+        return ch == 0 ? t.r : t.g;
+      }
+      float sdEll(vec3 p) { vec3 rr = vec3(uA, uB, uA); return (length(p / rr) - 1.0) * uA; }
+      float sdTubeX(vec3 p, float len) { return max((length(vec2(p.y / uB, p.z / uA)) - 1.0) * uA, abs(p.x) - len * 0.5); }
+      float sdTubeZ(vec3 p, float len) { return max((length(vec2(p.y / uB, p.x / uA)) - 1.0) * uA, abs(p.z) - len * 0.5); }
+      float tunnelSdf(vec3 w) {
+        float c = floor(w.x / uS), r = floor(w.z / uS);
+        vec3 cc = vec3((c + 0.5) * uS, uYC, (r + 0.5) * uS);
+        float d = 1e5;
+        if (c >= 0. && r >= 0. && c < uN && r < uN) d = sdEll(w - cc);
+        if (bitAtCell(r, c, 0) > 0.5) d = min(d, sdTubeX(w - cc - vec3(uS * 0.5, 0., 0.), uS));       // east
+        if (bitAtCell(r, c - 1., 0) > 0.5) d = min(d, sdTubeX(w - cc + vec3(uS * 0.5, 0., 0.), uS));  // west
+        if (bitAtCell(r, c, 1) > 0.5) d = min(d, sdTubeZ(w - cc - vec3(0., 0., uS * 0.5), uS));       // south
+        if (bitAtCell(r - 1., c, 1) > 0.5) d = min(d, sdTubeZ(w - cc + vec3(0., 0., uS * 0.5), uS));  // north
+        vec3 e = w - vec3(uExit.x, uYC, uExit.y);                                                     // exit tunnel
+        d = min(d, uExit.z < 0.5 ? sdTubeX(e, uExit.w) : sdTubeZ(e, uExit.w));
+        return d;
+      }
+      ` + sh.fragmentShader.replace('void main() {', 'void main() {\n  if (tunnelSdf(vTW) < -0.03) discard; // inside another tunnel piece: hidden seam');
+  };
+  return m;
+}
+function buildTunnels(n) {
+  // cell openings for the shader: red = open to the east, green = open to the south
+  const data = new Uint8Array(n * n * 4);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const k = cells[r][c], i = (r * n + c) * 4;
+    data[i] = c < n - 1 && !k.e ? 255 : 0; data[i + 1] = r < n - 1 && !k.s ? 255 : 0; data[i + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat); tex.needsUpdate = true;
+  if (tunnelUniforms.uCells.value) tunnelUniforms.uCells.value.dispose();
+  tunnelUniforms.uCells.value = tex; tunnelUniforms.uN.value = n;
+  // exit tunnel: from the exit cell's centre, out through the door onto the landing
+  const e = layout.exit, dir = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[e.side], len = S / 2 + 2.6;
+  const ecx = e.c * S + S / 2 + dir[0] * len / 2, ecz = e.r * S + S / 2 + dir[1] * len / 2;
+  tunnelUniforms.uExit.value.set(ecx, ecz, dir[0] ? 0 : 1, len);
+  if (!tunnelMat) tunnelMat = makeTunnelMaterial();
+  // pieces: a chamber per cell, a tube per open passage, plus the exit tube
+  const tubes = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (c < n - 1 && !cells[r][c].e) tubes.push([(c + 1) * S, r * S + S / 2, 0, S]);
+    if (r < n - 1 && !cells[r][c].s) tubes.push([c * S + S / 2, (r + 1) * S, 1, S]);
+  }
+  tubes.push([ecx, ecz, dir[0] ? 0 : 1, len]);
+  const col = new THREE.Color(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3();
+  const tint = (x, z) => { const [h, sa, l] = sectionAt(x, z).pal; return col.setHSL(h, sa, l + 0.06); };
+  const chambers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 30, 18), tunnelMat, n * n);
+  for (let r = 0, i = 0; r < n; r++) for (let c = 0; c < n; c++, i++) {
+    const x = c * S + S / 2, z = r * S + S / 2;
+    m4.compose(new THREE.Vector3(x, TYC, z), q.identity(), one.set(TA, TB, TA)); chambers.setMatrixAt(i, m4);
+    chambers.setColorAt(i, tint(x, z));
+  }
+  mazeGroup.add(chambers);
+  const tubeMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 30, 2, true), tunnelMat, tubes.length);
+  const zAxis = new THREE.Vector3(0, 0, 1), xAxis = new THREE.Vector3(1, 0, 0);
+  tubes.forEach(([x, z, alongZ, L], i) => {
+    if (alongZ) { q.setFromAxisAngle(xAxis, Math.PI / 2); one.set(TA, L, TB); }   // cylinder's length runs along z
+    else { q.setFromAxisAngle(zAxis, Math.PI / 2); one.set(TB, L, TA); }          // cylinder's length runs along x
+    m4.compose(new THREE.Vector3(x, TYC, z), q, one); tubeMesh.setMatrixAt(i, m4); tubeMesh.setColorAt(i, tint(x, z));
+  });
+  mazeGroup.add(tubeMesh);
+}
+
 // ---------- Build a level ----------
 function build() {
   if (mazeGroup) { scene.remove(mazeGroup); mazeGroup.traverse(freeObject); }
@@ -1178,6 +1267,7 @@ function build() {
     const ends = h ? [[x - S / 2, z], [x + S / 2, z]] : [[x, z - S / 2], [x, z + S / 2]];
     for (const [jx, jz] of ends) joints.set(Math.round(jx / S) + ',' + Math.round(jz / S), [jx, jz]);
   });
+  mesh.visible = false; // collision only: the tunnels below are what you see
   mazeGroup.add(mesh);
   const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(T * 0.62, T * 0.7, WALL_H, 14), // rounded where tunnels meet
     new THREE.MeshStandardMaterial({ roughness: 1, map: earthTex }), joints.size);
@@ -1186,6 +1276,7 @@ function build() {
     m.makeTranslation(jx, WALL_H / 2, jz); posts.setColorAt(pi, wallColor(jx, jz)); posts.setMatrixAt(pi++, m);
     walls.push({ x0: jx - ht, x1: jx + ht, z0: jz - ht, z1: jz + ht });
   }
+  posts.visible = false;
   mazeGroup.add(posts);
 
   const fs = n * S;
@@ -1193,17 +1284,7 @@ function build() {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(fs, fs), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2; floor.position.set(fs / 2, 0, fs / 2);
   mazeGroup.add(floor);
-  // rounded dirt ceiling: a shallow dome over every cell, arching from the wall tops up to H
-  const domeGeo = new THREE.SphereGeometry(1, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-  const domes = new THREE.InstancedMesh(domeGeo, new THREE.MeshStandardMaterial({ map: earthTex, color: 0xa47a5a, roughness: 1, side: THREE.BackSide }), n * n);
-  const dm = new THREE.Matrix4(), dq = new THREE.Quaternion(), dsc = new THREE.Vector3(S * 0.72, H - WALL_H + 0.05, S * 0.72);
-  for (let r = 0, i = 0; r < n; r++) for (let c = 0; c < n; c++, i++) {
-    dm.compose(new THREE.Vector3(c * S + S / 2, WALL_H - 0.05, r * S + S / 2), dq, dsc); domes.setMatrixAt(i, dm);
-  }
-  mazeGroup.add(domes);
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(fs + 8, fs + 8), new THREE.MeshStandardMaterial({ color: 0x3a2818, roughness: 1 }));
-  ceiling.rotation.x = Math.PI / 2; ceiling.position.set(fs / 2, H + 0.02, fs / 2);
-  mazeGroup.add(ceiling);
+  buildTunnels(n); // curved tunnel surfaces (see buildTunnels)
 
   // ---- Exit door: in an outer wall, hinged on one side, swings outward onto a lit landing ----
   // Built in a local frame (door centre at origin, wall along x, outside = +z), then turned to face out.
@@ -1222,13 +1303,14 @@ function build() {
     doorInfo = { cx, cz, clear, toLocal };
     const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = rot; mazeGroup.add(g);
     const wallMat = new THREE.MeshStandardMaterial({ color: wallColor(cx, cz).clone(), roughness: 1, map: earthTex }); // same soil as the tunnel walls
-    for (const sgn of [-1, 1]) { // narrow wall pieces either side of the doorway
-      const fx = sgn * (DOOR_W / 2 + fill / 2);
-      const f = new THREE.Mesh(new THREE.BoxGeometry(fill, WALL_H, T), wallMat); f.position.set(fx, WALL_H / 2, 0); g.add(f);
-      box(fx - fill / 2, fx + fill / 2, -T / 2, T / 2);
+    const FW = 2 * TA + 0.4, fillW = (FW - DOOR_W) / 2; // the earth wall closing off the tunnel end, around the doorway
+    for (const sgn of [-1, 1]) { // wall pieces either side of the doorway
+      const fx = sgn * (DOOR_W / 2 + fillW / 2);
+      const f = new THREE.Mesh(new THREE.BoxGeometry(fillW, H, T), wallMat); f.position.set(fx, H / 2, 0); g.add(f);
+      const cfx = sgn * (DOOR_W / 2 + fill / 2); box(cfx - fill / 2, cfx + fill / 2, -T / 2, T / 2);
     }
-    const header = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, WALL_H - DOOR_H, T), wallMat); // frame stops at wall height
-    header.position.set(0, DOOR_H + (WALL_H - DOOR_H) / 2, 0); g.add(header);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, H - DOOR_H, T), wallMat);
+    header.position.set(0, DOOR_H + (H - DOOR_H) / 2, 0); g.add(header);
     // leaf fills the whole opening and rests against a doorstop on the inside face, so no light leaks
     const LEAF = 0.05, leafZ = -T / 2 + LEAF / 2 + 0.002;
     doorPivot = new THREE.Group(); doorPivot.position.set(-DOOR_W / 2, 0, leafZ); g.add(doorPivot);
@@ -1253,17 +1335,15 @@ function build() {
     doorLamp = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff4040 }));
     doorLamp.position.set(0, DOOR_H + 0.14, -T / 2 - 0.04); g.add(doorLamp);
     box(-DOOR_W / 2, DOOR_W / 2, -T / 2, T / 2, { door: true }); // solid while locked
-    const land = new THREE.Mesh(new THREE.PlaneGeometry(clear, vd), new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 1 }));
+    const land = new THREE.Mesh(new THREE.PlaneGeometry(FW, vd), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 1 }));
     land.rotation.x = -Math.PI / 2; land.position.set(0, 0.001, vd / 2); g.add(land);
     for (const sgn of [-1, 1]) {
       const sx = sgn * (clear / 2 + T / 2);
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, vd), wallMat); sw.position.set(sx, WALL_H / 2, vd / 2); g.add(sw);
+      // (the landing's curved walls come from the exit tunnel; these are collision only)
       box(sx - T / 2, sx + T / 2, 0, vd);
     }
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(clear, WALL_H), new THREE.MeshBasicMaterial({ color: 0xdff3c8 })); // daylight outside
-    back.rotation.y = Math.PI; back.position.set(0, WALL_H / 2, vd); g.add(back);
-    const roof = new THREE.Mesh(new THREE.PlaneGeometry(clear + 2 * T, vd), new THREE.MeshStandardMaterial({ color: 0x3a2818, roughness: 1 }));
-    roof.rotation.x = Math.PI / 2; roof.position.set(0, WALL_H, vd / 2); g.add(roof); // the landing's own low roof
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(FW + 0.4, H + 0.4), new THREE.MeshBasicMaterial({ color: 0xdff3c8 })); // daylight outside
+    back.rotation.y = Math.PI; back.position.set(0, H / 2, vd); g.add(back);
     box(-clear / 2, clear / 2, vd, vd + T);
     const outLight = new THREE.PointLight(0xfff4d6, 3, 3.5, 2); outLight.position.set(0, 2, 1.8); g.add(outLight);
     doorOpen = 0; doorSwing = false; doorPivot.rotation.y = 0;
